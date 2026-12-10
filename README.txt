@@ -1,18 +1,19 @@
 =========================================================
-README — Required Python Libraries and Installation Guide
+README: Installation and Running Guide (Windows)
 =========================================================
 
-These scripts process JSON/CSV files and plot data. To run these scripts 
-on Windows, you need to install the following Python libraries:
+SNRvsDistance.py is a desktop GUI (Tkinter + matplotlib) that plots
+link margin over distance using the Free-Space Path Loss model.
+It reads no input files; all parameters are entered in the window.
 
 ---------------------------------------------------------
 Required Libraries
 ---------------------------------------------------------
-1. pandas        — For reading and handling CSV data
-2. numpy         — For numerical calculations
-3. matplotlib    — For plotting graphs
-4. plotly        — For interactive charts
-5. tkinter       — For Tcl/Tk GUI toolkit
+1. numpy         (>= 1.21) numerical calculations
+2. matplotlib    (>= 3.6)  plotting and the embedded figure
+3. tkinter                 GUI toolkit; ships with the python.org
+                           Windows installer (keep "tcl/tk and IDLE"
+                           checked during installation)
 
 ---------------------------------------------------------
 Installing Python
@@ -20,53 +21,35 @@ Installing Python
 1. Download and install Python (Windows installer):
    https://www.python.org/downloads/windows/
 
-2. After installation, verify installation by opening "Command Prompt" 
-   and run:python --version
+2. Verify the installation from Command Prompt:
 
-   You should see the installed version.
+   py --version
 
 ---------------------------------------------------------
 Installing Python Libraries
 ---------------------------------------------------------
-Once Python is installed, use pip to install the libraries.
+From Command Prompt or PowerShell, in the repository folder:
 
-   py is the Python launcher
+    py -m pip install -r requirements.txt
 
-   -m tells Python to run a module as a script, instead of just 
-   looking for a .py file
-
-Open Command Prompt or PowerShell and run:
-
-    py -m pip install pandas numpy matplotlib plotly
+   (py is the Python launcher; -m runs pip as a module of that
+   Python, so the libraries go to the interpreter you will use.)
 
 ---------------------------------------------------------
 (Optional) Verifying Installation
 ---------------------------------------------------------
-1. Run Python from the command line:
-   
-   python
-
-2. At the >>> prompt, type:
-
-   >>> import pandas, numpy, matplotlib, plotly, tkinter
-   >>> print("All libraries imported successfully!")
-
-3. If you see no errors, you’re ready to run the scripts.
+    py -c "import numpy, matplotlib, tkinter; print('OK')"
 
 ---------------------------------------------------------
-Running the Provided Python Script
+Running the Script
 ---------------------------------------------------------
-1. Save the script as e.g. "example.py".
-2. Place any files that the script will open such as "output.csv" 
-       in the same folder.
-3. Double-click the .py file to auto-run the script.
+Either:
+  - Double-click SNRvsDistance.py, or
+  - From the repository folder:  py SNRvsDistance.py
 
-Optionally, if you want to view or change the code, open IDLE.
+To view or change the code, open it in IDLE (File -> Open...)
+and press F5 (Run -> Run Module).
 
-4. Click File -> Open...
-5. Select the file to open.
-6. When the .py file is opened, change any values necessary. 
-7. Hit F5 to run or Click Run -> Run Module in the toolbar.
+"Save Image" writes PNG, JPEG, PDF or SVG at 300 dpi.
 
 =========================================================
-

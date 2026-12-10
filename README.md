@@ -18,3 +18,17 @@ Intended Use:
 This tool provides a quick way to visualize link budget margins over distance 
 for RF communication systems. It is useful for engineers performing preliminary 
 link analysis, system design studies, or educational demonstrations of FSPL effects.
+
+Running:
+```
+py -m pip install -r requirements.txt
+py SNRvsDistance.py
+```
+See README.txt for step-by-step Windows setup.
+
+Notes:
+- The plotted quantity is received power minus receiver sensitivity
+  (link margin); no noise bandwidth or noise figure is modelled.
+- If the 20 dB distance is more than about 10x the user distance, the
+  plot keeps the user-distance scale and the parameter box marks the
+  20 dB distance as "(off plot)".

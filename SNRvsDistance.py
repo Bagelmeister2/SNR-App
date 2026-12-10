@@ -8,6 +8,8 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 KM_PER_NMI = 1.852
+SAVE_DPI = 300          # 10 x 4.8 in figure -> 3000 x 1440 px
+D20_MAX_FACTOR = 10.0   # show the 20 dB point only if within 10x the user distance
 
 def w_to_dbm(watts: float) -> float:
     if watts <= 0:
@@ -38,7 +40,7 @@ class DraggablePoint:
         self.ann = ax.annotate(
             f"{y0:.1f} dB @ {x0:.2f} nmi",
             xy=(x0, y0),
-            xytext=(10, 18),
+            xytext=(10, -24),  # below the curve so it does not cover the user-distance label
             textcoords="offset points",
             arrowprops=dict(arrowstyle="->", lw=1),
         )
@@ -134,9 +136,12 @@ class App(tk.Tk):
 
     def _parse(self, key):
         try:
-            return float(self.inputs[key].get())
+            value = float(self.inputs[key].get())
         except ValueError:
             raise ValueError(f"Invalid number for: {key}")
+        if not math.isfinite(value):
+            raise ValueError(f"Value must be finite for: {key}")
+        return value
 
     def on_save(self):
         path = filedialog.asksaveasfilename(
@@ -156,8 +161,8 @@ class App(tk.Tk):
         try:
             # Make sure layout is tidy before saving
             self.fig.tight_layout()
-            # Save at high resolution with a tight bounding box
-            self.fig.savefig(path, dpi=1200, bbox_inches="tight", pad_inches=0.1)
+            # Save at print resolution with a tight bounding box
+            self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
             messagebox.showinfo("Saved", f"Image saved to:\n{path}")
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
@@ -176,9 +181,11 @@ class App(tk.Tk):
             rx_gain = self._parse("Rx antenna gain (dBi)")
             rx_loss = self._parse("Rx cable loss (dB)")
             rx_sens = self._parse("Rx min sensitivity (dBm)")
-            user_nmi = max(0.001, self._parse("User distance (nmi)"))
+            user_nmi = self._parse("User distance (nmi)")
             if f_mhz <= 0:
                 raise ValueError("Frequency must be > 0.")
+            if user_nmi <= 0:
+                raise ValueError("User distance must be > 0.")
         except Exception as e:
             messagebox.showerror("Input error", str(e))
             return
@@ -191,8 +198,16 @@ class App(tk.Tk):
 
         eirp_dbm = pt_dbm + tx_gain - tx_loss
         d20_nmi = compute_d20_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, rx_sens)
-        xmax_nmi = max(user_nmi + 10.0, d20_nmi + 0.1)
-        d_nmi = np.linspace(0.1, xmax_nmi, 1200)
+        # X range: always covers the user distance. The 20 dB point is included
+        # only if it is not so far out that it squashes the rest of the plot.
+        xmax_nmi = max(user_nmi + 10.0, 1.2 * user_nmi)
+        if d20_nmi <= D20_MAX_FACTOR * xmax_nmi:
+            xmax_nmi = max(xmax_nmi, 1.05 * d20_nmi)
+        # Start below every marker so np.interp never clamps to the first sample.
+        # Floor at 1e-4 nmi (~0.6 ft) so log10(d) stays finite.
+        xmin_nmi = max(1e-4, min(0.1, 0.5 * user_nmi, 0.5 * d20_nmi))
+        d_nmi = np.linspace(xmin_nmi, xmax_nmi, 1200)
+        d20_in_range = xmin_nmi <= d20_nmi <= xmax_nmi
         d_km = d_nmi * KM_PER_NMI
 
         Lfs = fspl_db(f_mhz, d_km)
@@ -212,7 +227,7 @@ class App(tk.Tk):
         ax.axhline(20, linestyle="--", linewidth=0.8)
 
         # SNR=20 dB vertical
-        if d20_nmi > 0:
+        if d20_in_range:
             ax.axvline(d20_nmi, linestyle=":", linewidth=1.2, label=f"SNR=20 dB @ {d20_nmi:.2f} nmi")
             ax.plot([d20_nmi], [20.0], marker="o")
             ax.annotate(f"20 dB @ {d20_nmi:.2f} nmi",
@@ -241,34 +256,25 @@ class App(tk.Tk):
         ax2 = ax.secondary_xaxis('top', functions=(nmi_to_km, km_to_nmi))
         ax2.set_xlabel("Distance (km)")
 
-        # Parameter textbox
+        # Parameter summary, shown as the legend title so the two always form
+        # one box. The box sits outside the axes, right of the plot, so it can
+        # never cover the curve or the marker annotations.
+        d20_note = "" if d20_in_range else " (off plot)"
         textbox = (f"EIRP: {eirp_dbm:.1f} dBm\n"
                    f"f = {f_mhz:.3f} MHz\n"
-                   f"Tx gain/loss: +{tx_gain:.1f} / -{tx_loss:.1f} dB\n"
-                   f"Rx gain/loss: +{rx_gain:.1f} / -{rx_loss:.1f} dB\n"
+                   f"Tx gain/loss: {tx_gain:+.1f} / {-tx_loss:+.1f} dB\n"
+                   f"Rx gain/loss: {rx_gain:+.1f} / {-rx_loss:+.1f} dB\n"
                    f"Sensitivity: {rx_sens:.1f} dBm\n"
-                   f"SNR=20 dB @ {d20_nmi:.2f} nmi")
-        #self.fig.text(0.012, 0.02, textbox, fontsize=9, family="monospace")
-        leg = ax.legend(loc="best")
-        
-        # Get the bounding box of the legend in axes coordinates
-        bbox = leg.get_window_extent()
-        bbox = bbox.transformed(ax.transAxes.inverted())
-
-        # Find bottom-left corner of legend box
-        x0, y0 = bbox.x0, bbox.y0
-
-        # Place textbox just below it (shift y downward a bit)
-        ax.text(
-            x0, y0 - 0.001, textbox,
-            transform=ax.transAxes,
-            va="top", ha="left",
-            fontsize=9, family="monospace",
-            bbox=dict(facecolor="white", alpha=0.6, edgecolor="none")
+                   f"SNR=20 dB @ {d20_nmi:.2f} nmi{d20_note}")
+        ax.legend(
+            loc="upper left",
+            bbox_to_anchor=(1.02, 1.0),
+            borderaxespad=0.0,
+            title=textbox,
+            title_fontproperties={"family": "monospace", "size": 9},
+            alignment="left",
+            framealpha=0.8,
         )
-
-
-        ax.legend(loc="best")
         self.fig.tight_layout()
         self.canvas.draw()
 
