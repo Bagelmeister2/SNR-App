@@ -29,6 +29,7 @@ See README.txt for step-by-step Windows setup.
 Notes:
 - The plotted quantity is received power minus receiver sensitivity
   (link margin); no noise bandwidth or noise figure is modelled.
-- If the 20 dB distance is more than about 10x the user distance, the
-  plot keeps the user-distance scale and the parameter box marks the
-  20 dB distance as "(off plot)".
+- The x axis scales with the user distance (user + 10 nmi, or 2x the
+  user distance below 10 nmi). If the 20 dB distance is more than 10x
+  the user distance, it is left off the plot and the parameter box marks
+  it "(off plot)".

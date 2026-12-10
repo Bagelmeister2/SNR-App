@@ -198,10 +198,15 @@ class App(tk.Tk):
 
         eirp_dbm = pt_dbm + tx_gain - tx_loss
         d20_nmi = compute_d20_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, rx_sens)
-        # X range: always covers the user distance. The 20 dB point is included
-        # only if it is not so far out that it squashes the rest of the plot.
-        xmax_nmi = max(user_nmi + 10.0, 1.2 * user_nmi)
-        if d20_nmi <= D20_MAX_FACTOR * xmax_nmi:
+        # X range scales with the user distance: +10 nmi of headroom for longer
+        # links, 2x the user distance for short ones (< 10 nmi) so the marker is
+        # not squashed against the left edge. The 20 dB point is included only
+        # if it is within D20_MAX_FACTOR x the user distance.
+        if user_nmi >= 10.0:
+            xmax_nmi = max(user_nmi + 10.0, 1.2 * user_nmi)
+        else:
+            xmax_nmi = 2.0 * user_nmi
+        if d20_nmi <= D20_MAX_FACTOR * user_nmi:
             xmax_nmi = max(xmax_nmi, 1.05 * d20_nmi)
         # Start below every marker so np.interp never clamps to the first sample.
         # Floor at 1e-4 nmi (~0.6 ft) so log10(d) stays finite.
