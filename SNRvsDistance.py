@@ -267,6 +267,9 @@ class App(tk.Tk):
             if rx_loss < 0:
                 raise ValueError("Rx cable loss must be >= 0 dB (passive line in the noise model).")
             pt_dbm = w_to_dbm(tx_w)
+            if rx_input_noise_temp_k(t_ant_k, rx_loss, nf_db) <= 0:
+                raise ValueError("Total noise temperature is 0 K (T_A = 0 K, NF = 0 dB, "
+                                 "Rx loss = 0 dB): SNR is undefined. Raise at least one.")
         except Exception as e:
             messagebox.showerror("Input error", str(e))
             return
