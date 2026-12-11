@@ -89,7 +89,9 @@ marked *(practice)*; check your own hardware's datasheet before relying on them.
 
 1. **Every input in dB adds directly to SNR.** P_r and N are sums of dB terms
    (eq. 3, 5), so +1 dB anywhere in the signal path is +1 dB of SNR at every
-   distance, and +1 dB of noise is −1 dB of SNR.
+   distance, and +1 dB of noise is −1 dB of SNR. One exception: Rx cable loss
+   with T_A below 290 K also adds noise (eq. 4), so it costs more than 1:1
+   (see its row below).
 2. **Range scales as 10^(ΔdB/20).** FSPL grows as 20 log₁₀ d (eq. 2), so
    - doubling distance costs 20 log₁₀ 2 = **6.02 dB**, and 10× distance costs **20 dB**;
    - any change of Δ dB in the budget multiplies the closure distances (eq. 8) by
