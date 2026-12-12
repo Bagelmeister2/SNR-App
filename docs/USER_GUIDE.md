@@ -1,294 +1,412 @@
-# SNR-App user guide
+# SNR-App User Guide
 
-This guide walks through the app window by window: how to start it, what every
-control does, how to read the plot, and a few common tasks. The equations, input
-sensitivities, typical values and sources are in the [README](../README.md); this
-guide links to those sections instead of repeating them.
+*December 12, 2026*
 
-Contents:
+**Applies to:** `Bagelmeister2/SNR-App`, branch `main`, commit `d9d50f0` (PR 5 merged).
+**Entry point:** `SNRvsDistance.py` (Tk window), with `linkcore.py` (equations) and `plotting.py` (plot).
 
-1. [Install and start](#1-install-and-start)
-2. [The window at a glance](#2-the-window-at-a-glance)
-3. [Your first plot (Simple mode)](#3-your-first-plot-simple-mode)
-4. [Simple mode inputs](#4-simple-mode-inputs)
-5. [Advanced mode inputs](#5-advanced-mode-inputs)
-6. [Reading the plot](#6-reading-the-plot)
-7. [The readout, the info panel and the status line](#7-the-readout-the-info-panel-and-the-status-line)
-8. [Plot options](#8-plot-options)
-9. [Switching modes](#9-switching-modes)
-10. [Saving an image](#10-saving-an-image)
-11. [Common tasks](#11-common-tasks)
-12. [Error messages](#12-error-messages)
-13. [Limits of the model](#13-limits-of-the-model)
+> **About the screenshots.** All figures were captured from the real app window at its
+> default 1100 × 720 px size (Advanced mode at 1400 × 760 px, see §11), running on Linux.
+> On Windows the buttons, check boxes and the Save dialog use the native Windows look,
+> and fonts are smaller; the layout, values and behaviour are the same.
+
+## Contents
+
+1. What the app computes
+2. Install and launch (Windows)
+3. Window layout
+4. Quick start
+5. Inputs
+6. Simple and Advanced modes
+7. Reading the plot
+8. The draggable readout and hover line
+9. The Link budget panel
+10. Saving the plot
+11. Messages, errors and known layout limits
+12. Reference values for the defaults
+13. Planned for a later version
 
 ---
 
-## 1. Install and start
+## 1. What the app computes
 
-You need Python 3 with Tk (the python.org Windows installer includes it) plus
-numpy and matplotlib. From Command Prompt or PowerShell, in the repository folder:
+The app plots the link margin of a one-way RF link against distance, using free-space
+path loss (FSPL). Every quantity is in dB or dBm, so the budget is a sum of terms.
 
-```
-py -m pip install -r requirements.txt
-py SNRvsDistance.py
-```
-
-You can also double-click `SNRvsDistance.py`. [README.txt](../README.txt) has the
-step-by-step Windows setup, including how to check the install.
-
-The window opens in **Simple mode** with an empty plot. Press **Plot** (or Enter)
-to draw it.
-
-## 2. The window at a glance
-
-![SNR-App in Simple mode with default inputs](images/snr-app-simple.png)
-
-From top to bottom:
-
-| Area | What it holds |
+| Quantity | Equation (dB form) |
 |---|---|
-| **Top bar** | Mode: **Simple** / **Advanced**. On the right: **Plot**, **Save Image**, **Hide info ▸** (or **Show info ◂**) and **Quit**. |
-| **Plot options** | **Log distance**, **±3 dB sweep**, and in Advanced mode the **Y axis** choice: *Margin (SNR − SNR_req)* or *SNR*. These redraw at once. |
-| **Input boxes** | One box per group. Simple mode: Transmitter, Path, Receiver. Advanced mode adds Noise and Requirement, and more fields per box. |
-| **Banner** (orange text) | Simple mode only: says what the simple model leaves out (the noise model, and any misc/fade loss you entered in Advanced mode). |
-| **Plot** | Margin (or SNR) against distance, with colored margin bands, the closure and design-margin distances, your user distance, and the orange draggable readout. The legend is under the plot. |
-| **Link budget panel** (right) | Inputs, noise terms (Advanced), key distances in nmi and km, and the line-item budget at the readout distance. Scrolls when it is taller than the window. |
-| **Status line** (bottom) | Live readout at the mouse position: distance, received power, margin, and SNR in Advanced mode. |
+| Received power | P_r(d) = P_t + G_t − L_t − L_misc − L_bf(f, d) + G_r − L_r |
+| Free-space loss | L_bf = 32.45 + 20 log₁₀ f(MHz) + 20 log₁₀ d(km) |
+| Margin, Simple mode | M = P_r − S (S = datasheet sensitivity) |
+| Margin, Advanced mode | M = SNR − SNR_req = P_r − (N + SNR_req), with N = k·T_in·B |
 
-## 3. Your first plot (Simple mode)
+The full equation set, the noise-temperature chain and the references (ITU-R P.525,
+Friis 1944/1946, Pozar) are in the repository `README.md`, sections "Equations and
+sources" and "Inputs explained". This guide covers operation.
 
-1. Start the app. It opens in Simple mode with default values for a 915 MHz,
-   1 W link with 10 dBi antennas at each end.
-2. Replace the defaults with your radio's numbers (see the table in
-   [section 4](#4-simple-mode-inputs)). The most important one is the receiver
-   sensitivity from the datasheet.
-3. Press **Plot** or Enter.
-4. Read the result:
-   - the blue curve is the margin M over receiver sensitivity;
-   - where it crosses 0 dB (red dashed line) is the farthest the link closes.
-     With the defaults that is 353.63 nmi, beyond the 60 nmi plot range, so the
-     line is not drawn (see [section 6](#6-reading-the-plot));
-   - where it crosses 20 dB (green dotted line) is the farthest it keeps the
-     20 dB design margin;
-   - the purple dash-dot line is your user distance, and the orange label sits on
-     the curve there.
-5. Look at the **Link budget** panel for the exact numbers.
+**Assumptions built into every result** (from the README):
 
-With the defaults, the panel shows the link closing at 353.63 nmi, keeping a
-20 dB margin out to 35.36 nmi, and a margin of +17.0 dB at the 50 nmi user
-distance. So at 50 nmi the link works, but with 3 dB less margin than the
-20 dB design target. The README's
-["Worked example (app defaults)"](../README.md#worked-example-app-defaults)
-does the same numbers by hand.
+- Free space, line of sight, far field, matched antennas. No ground reflection, terrain,
+  atmospheric or rain loss. Lump those into *Misc/fade loss* (Advanced mode).
+- **No radio-horizon check.** With a 4/3 effective Earth radius the horizon is about
+  d ≈ 1.23 √h(ft) nmi per antenna. Two antennas at 414 ft each reach about 50 nmi. The
+  panel prints "Free space only: no horizon check" whenever closure exceeds 100 nmi.
+- SNR is evaluated at the receiver input; interference, implementation loss and
+  processing gain belong in *Required SNR*.
 
-## 4. Simple mode inputs
+---
 
-Simple mode is for a quick check from datasheet values. It plots the margin over
-receiver sensitivity, M = P_r − S, with a fixed 20 dB design margin and no noise
-model.
+## 2. Install and launch (Windows)
 
-| Box | Field | Enter | Default |
-|---|---|---|---|
-| Transmitter | Transmit power (W) | Conducted transmit power in watts, > 0 | 1 |
-| Transmitter | Tx antenna gain (dBi) | Transmit antenna gain | 10 |
-| Path | Frequency (MHz) | Carrier frequency, > 0 | 915 |
-| Path | User distance (nmi) | The distance you care about, > 0. Sets the plot range and where the readout starts; it does not change the curve. | 50 |
-| Path | Cable loss, total (dB) | Tx plus Rx cable, connector and filter loss, ≥ 0 | 2 |
-| Receiver | Rx antenna gain (dBi) | Receive antenna gain | 10 |
-| Receiver | Rx sensitivity (dBm, datasheet) | The receiver's minimum sensitivity at your data rate and bandwidth | −100 |
+**Requirements**
 
-The −100 dBm default is a placeholder. Enter your radio's datasheet value; for
-example, an SX1276 LoRa receiver at 125 kHz is −123 dBm (SF7) to −136 dBm (SF12)
-(README reference [7]). Each dB of better sensitivity is 1 dB more margin
-everywhere and multiplies every distance by 10^(1/20) = 1.12.
+| Item | Version | Notes |
+|---|---|---|
+| Python | 3.10 or later | CI tests 3.10 and 3.13. Keep "tcl/tk and IDLE" checked in the python.org installer; it provides `tkinter`. |
+| numpy | ≥ 1.21 | from `requirements.txt` |
+| matplotlib | ≥ 3.6 | from `requirements.txt` |
 
-## 5. Advanced mode inputs
+**Steps** (Command Prompt or PowerShell):
 
-Advanced mode uses the full thermal noise model: it works out the noise floor N
-from the bandwidth, noise figure and antenna temperature, and plots the margin over
-the required SNR, M = SNR − SNR_req (or SNR itself, see
-[section 8](#8-plot-options)).
+1. Install Python from <https://www.python.org/downloads/windows/>, then check it:
 
-![SNR-App in Advanced mode with default inputs](images/snr-app-advanced.png)
+   ```
+   py --version
+   ```
 
-This screenshot was taken with the window widened to 1240 px. At the default
-1100 px width the Requirement box can run off the right edge, depending on your
-system's fonts; drag the window wider if it does.
+2. Get the code: on GitHub, **Code → Download ZIP** and unzip it, or clone it:
 
-| Box | Field | Enter | Default |
-|---|---|---|---|
-| Transmitter | Transmit power (W) | As in Simple mode | 1 |
-| Transmitter | Tx antenna gain (dBi) | As in Simple mode | 10 |
-| Transmitter | Tx cable loss (dB) | Cable, connectors and filters between transmitter and antenna | 1 |
-| Path | Frequency (MHz) | As in Simple mode | 915 |
-| Path | User distance (nmi) | As in Simple mode | 50 |
-| Path | Misc/fade loss (dB) | Anything free space leaves out: fading, rain, polarization mismatch, foliage | 0 |
-| Receiver | Rx antenna gain (dBi) | As in Simple mode | 10 |
-| Receiver | Rx cable loss (dB) | Cable between antenna and receiver, ≥ 0. It lowers the signal and, with a cold antenna, adds noise. | 1 |
-| Receiver | Rx min sensitivity (dBm) | Datasheet sensitivity. Advanced mode only draws it as a gray dotted comparison curve; it does not enter the noise model. | −100 |
-| Noise | Noise bandwidth (kHz) | The receiver's equivalent noise bandwidth, > 0 | 125 |
-| Noise | Rx noise figure (dB) | Receiver noise figure, ≥ 0 | 6 |
-| Noise | Antenna noise temp (K) | 290 K for an antenna that sees the Earth or when unknown; lower for an antenna looking at clear sky | 290 |
-| Requirement | Required SNR (dB) | SNR your modulation needs at the target error rate | 10 |
-| Requirement | Design margin (dB) | Extra margin you want above the required SNR | 20 |
+   ```
+   git clone https://github.com/Bagelmeister2/SNR-App.git
+   cd SNR-App
+   ```
 
-For what each input means, how strongly it moves the result and typical values
-with sources, see ["Inputs explained"](../README.md#inputs-explained) in the
-README.
+3. Install the two libraries into the same Python:
 
-## 6. Reading the plot
+   ```
+   py -m pip install -r requirements.txt
+   ```
 
-**Bands.** The background is shaded by margin:
+4. Optional check:
 
-| Color | Meaning |
+   ```
+   py -c "import numpy, matplotlib, tkinter; print('OK')"
+   ```
+
+5. Launch:
+
+   ```
+   py SNRvsDistance.py
+   ```
+
+   Double-clicking `SNRvsDistance.py` also works if `.py` files open with Python.
+
+6. Optional: run the test suite (49 tests, no display needed):
+
+   ```
+   py -m pip install pytest
+   py -m pytest
+   ```
+
+The window opens in **Simple** mode with the default inputs filled in and an empty plot
+(Figure 1). Nothing is computed until you press **Plot** or **Enter**.
+
+![Figure 1. The window at launch: Simple mode, default inputs, empty plot and panel.](images/fig01_launch.png)
+
+---
+
+## 3. Window layout
+
+![Figure 2. Simple mode after pressing Plot with the default inputs. Numbers refer to the table below.](images/fig02_simple_annotated.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | **Mode: Simple / Advanced** | Switches the input set and the margin definition (§6). Values are kept across modes. Switching replots automatically. |
+| 2 | **Plot** | Reads every field, validates it and redraws. Resets the readout to the user distance. **Enter** does the same. |
+| 3 | **Save Image** | Saves the current plot, with the panel text beside it (§10). |
+| 4 | **Hide info ▸ / Show info ◂** | Collapses or restores the Link budget panel; the plot widens to fill the space (Figure 9). |
+| 5 | **Quit** | Closes the app. Nothing is saved automatically. |
+| 6 | **Plot: Log distance, ±3 dB sweep** | Display options; each one redraws immediately and keeps the readout where it was (§7). In Advanced mode a **Y axis** selector joins this row. |
+| 7 | **Input groups** | Transmitter, Path, Receiver (plus Noise and Requirement in Advanced mode). See §5. |
+| 8 | **Mode banner** | Simple mode only: states what Simple mode leaves out (noise model; any non-zero misc/fade loss). |
+| 9 | **Plot** | Margin (or SNR) against distance, nmi on the bottom axis and km on the top axis, with red/amber/green margin bands (§7). |
+| 10 | **Readout** | Orange dot and value box. Drag it along the curve (§8). |
+| 11 | **Link budget panel** | Inputs, noise terms, key distances and the line-item budget at the readout (§9). Scrolls. |
+| 12 | **Status line** | Live hover readout under the mouse: distance, P_r, M (and SNR in Advanced mode). |
+
+The window can be resized or maximized; the plot takes all extra space.
+
+---
+
+## 4. Quick start
+
+1. Enter the transmitter, path and receiver values in Simple mode (datasheet numbers).
+2. Press **Plot** (or **Enter**).
+3. Read **M at user** in the panel, and the **Closes, M=0** and **M = 20 dB** distances.
+4. Drag the orange readout to any distance to see the budget there.
+5. For a noise-based analysis, switch to **Advanced**, fill in the Noise and Requirement
+   groups, and press **Plot**.
+6. **Save Image** to export the plot with its budget.
+
+After editing a field, press **Plot** or **Enter**; edits alone do not redraw. Mode,
+y-axis, log and sweep changes redraw by themselves.
+
+---
+
+## 5. Inputs
+
+Every field takes a plain number in the units shown in its label. Decimal and
+exponent forms are accepted (`0.5`, `1e-3`). Defaults are the values shown at launch.
+
+### 5.1 Simple mode (7 inputs)
+
+| Group | Field | Symbol | Units | Default | Meaning |
+|---|---|---|---|---|---|
+| Transmitter | Transmit power | P_t | W | 1 | Conducted power at the Tx connector. Converted to dBm: 10 log₁₀(1000 P). 1 W = 30 dBm. Must be > 0. |
+| Transmitter | Tx antenna gain | G_t | dBi | 10 | Gain toward the receiver. |
+| Path | Frequency | f | MHz | 915 | Carrier frequency. Enters FSPL only. Must be > 0. |
+| Path | User distance | d_user | nmi | 50 | Distance you care about: places the purple dash-dot line and the readout, and sets the x range. It does not change any curve. Must be > 0. |
+| Path | Cable loss, total | L_cable | dB | 2 | Tx plus Rx cable, connector and filter loss together. Must be ≥ 0. |
+| Receiver | Rx antenna gain | G_r | dBi | 10 | Gain toward the transmitter. |
+| Receiver | Rx sensitivity (datasheet) | S | dBm | −100 | Minimum usable input power from the radio's datasheet, at the data rate and bandwidth you will use. This is the margin reference: M = P_r − S. |
+
+### 5.2 Advanced mode (14 inputs)
+
+Advanced mode shows all of the Simple inputs except *Cable loss, total*, which it splits
+into Tx and Rx parts, and adds the following.
+
+| Group | Field | Symbol | Units | Default | Meaning |
+|---|---|---|---|---|---|
+| Transmitter | Tx cable loss | L_t | dB | 1 | Loss between Tx and its antenna. Lowers EIRP only. |
+| Path | Misc/fade loss | L_misc | dB | 0 | Everything free space omits: fading allowance, polarization, rain, foliage. dB for dB. |
+| Receiver | Rx cable loss | L_r | dB | 1 | Loss between Rx antenna and receiver. Lowers the signal and also enters the noise temperature. Must be ≥ 0. |
+| Receiver | Rx min sensitivity | S | dBm | −100 | Kept for comparison only: drawn as the grey dotted "Pr − S" curve. Does not enter the noise model. |
+| Noise | Noise bandwidth | B | kHz | 125 | Receiver equivalent noise bandwidth (not the 3 dB or occupied bandwidth). Must be > 0. |
+| Noise | Rx noise figure | NF | dB | 6 | Receiver noise figure. Must be ≥ 0. |
+| Noise | Antenna noise temp | T_A | K | 290 | Noise the antenna collects. 290 K = antenna sees the warm Earth. Must be ≥ 0. |
+| Requirement | Required SNR | SNR_req | dB | 10 | SNR the demodulator needs at your error rate (can be negative for spread-spectrum, e.g. LoRa). |
+| Requirement | Design margin | — | dB | 20 | Margin you want above SNR_req; sets the amber/green boundary. Simple mode fixes it at 20 dB. |
+
+### 5.3 Converting imperial cable data
+
+Coax loss is usually quoted per 100 ft. Total loss is
+
+  L (dB) = (loss per 100 ft) × (length in ft) / 100 + connector losses.
+
+Example from the README: LMR-400 at 900 MHz is 3.9 dB / 100 ft, so the 1 dB Advanced
+default corresponds to about 25 ft of LMR-400 with ideal connectors.
+
+Distance is entered in nautical miles. 1 nmi = 1.852 km (exact) = 6,076.1 ft
+= 1.1508 statute mi. The plot's top axis shows km.
+
+---
+
+## 6. Simple and Advanced modes
+
+| | Simple | Advanced |
+|---|---|---|
+| Inputs | 7 | 14 |
+| Margin plotted | M = P_r − S (datasheet S) | M = SNR − SNR_req, or SNR itself |
+| Noise model | Not used | N = k·T_in·B, with T_in from T_A, L_r and NF |
+| Cable loss | One total | Tx and Rx separate |
+| Misc/fade loss | Not applied (banner says so if non-zero) | Applied |
+| Design margin | Fixed 20 dB | Input |
+| Extra curve | — | Grey dotted Pr − S using the entered S |
+
+![Figure 3. Advanced mode, margin view, window widened to 1400 px. (1) Y-axis selector, (2) Noise group, (3) Requirement group, (4) grey dotted Pr − S comparison curve, (5) margin curve from the noise model.](images/fig03_advanced_annotated.png)
+
+**Values carry across.** Both modes share one set of values; hiding a field never resets it.
+
+**Cable loss mapping.** Going Simple → Advanced, the total is split so the Rx share is
+kept (it is the share that adds noise) and the rest goes to Tx. If the new total is
+smaller than the old Rx share, all of it becomes Rx loss. Going Advanced → Simple,
+the total is L_t + L_r.
+
+**Why Simple is more conservative with defaults.** The Advanced defaults imply a
+sensitivity of S = N + SNR_req = −117.0 + 10 = −107.0 dBm, 7 dB better than the −100 dBm
+Simple default. Closure is therefore 353.6 nmi in Simple and 792.2 nmi in Advanced
+(ratio 10^(−7/20) = 0.45). Enter your radio's datasheet sensitivity in Simple mode.
+
+**Advanced y axis.** *Margin (SNR − SNR_req)* is the default. *SNR* plots P_r − N
+directly; the bands move up by SNR_req so they still mark the same margins, and the title
+changes to "SNR over Distance" (Figure 4).
+
+![Figure 4. Advanced mode, SNR view. Bands: SNR below 10 dB (red), 10–30 dB (amber), 30 dB and above (green).](images/fig04_advanced_snr.png)
+
+---
+
+## 7. Reading the plot
+
+| Element | Appearance | Meaning |
+|---|---|---|
+| Red band | light red | M < 0: the link does not close. |
+| Amber band | light orange | 0 ≤ M < design margin: closes, with less margin than you asked for. |
+| Green band | light green | M ≥ design margin. |
+| Margin curve | solid blue | M(d) (or SNR(d) in the SNR view). Falls 6.02 dB per doubling of distance. |
+| Closure line | red dashed, "Closes @ … nmi" | Distance where M = 0. Drawn only if inside the x range. |
+| Design-margin line | green dotted, with green dot | Distance where M = design margin. Drawn only if inside the x range. |
+| User distance | purple dash-dot | The *User distance* input. |
+| Pr − S | grey dotted (Advanced only) | Margin over the entered datasheet S, for comparison with the noise model. |
+| Sweep curves | thin blue dashed (when enabled) | Margin with the reference 3 dB better and worse. |
+
+**X range.** For a user distance of 10 nmi or more, the axis runs to the larger of
+d_user + 10 nmi and 1.2 × d_user; below 10 nmi it runs to 2 × d_user. The design-margin
+point is added if it lies within 10 × d_user. So the closure line is often off-scale:
+with defaults in Simple mode the axis ends at 60 nmi and closure (353.6 nmi) is not drawn.
+Enter a larger user distance to bring it into view (Figure 5).
+
+![Figure 5. Simple mode with User distance = 400 nmi: closure line at 353.63 nmi, readout in the red band at −1.1 dB.](images/fig05_simple_long_link.png)
+
+**Log distance** spaces the x axis logarithmically, which turns the margin curve into a
+straight line of −20 dB per decade.
+
+**±3 dB sweep** adds two dashed curves, the reference (S or SNR_req) 3 dB better and
+3 dB worse. In free space that scales every distance by 10^(±3/20) = ×1.413 / ×0.708. The
+panel lists the swept closure distances ("Ref. +3 dB", "Ref. −3 dB").
+
+![Figure 6. Advanced mode with Log distance and ±3 dB sweep on.](images/fig06_advanced_log_sweep.png)
+
+**Legend** sits below the plot so it never covers the curve.
+
+---
+
+## 8. The draggable readout and hover line
+
+**Readout.** The orange dot and its value box start at the user distance. Press the left
+mouse button on the box or the dot and drag left or right. The x position follows the mouse
+and the y position snaps to the curve, so the value always matches the trace. The box
+shows the value (M with sign, or SNR) and the distance in nmi. Near the right or top edge
+the box flips to the other side of the dot to stay inside the plot.
+
+While you drag, the panel's "BUDGET AT MARKER" section updates live.
+
+![Figure 7. Readout dragged from 50 nmi to 24.99 nmi: M = +23.0 dB; the panel budget follows (L_bf = 125.0 dB).](images/fig07_readout_dragged.png)
+
+**What keeps or resets the readout position**
+
+| Action | Readout |
 |---|---|
-| Red | M < 0: the link does not close |
-| Amber | 0 ≤ M < design margin: the link closes, but with less margin than you asked for |
-| Green | M ≥ design margin: the link closes with the full design margin |
+| Plot button or Enter | Returns to the user distance |
+| Mode switch, Y axis, Log distance, ±3 dB sweep | Stays where you left it (clipped to the new x range) |
 
-**Curves and lines.**
+**Hover line.** Moving the mouse over the plot updates the status line at the bottom:
+d in nmi and km, P_r, M, and in Advanced mode SNR, at the cursor's distance. It does not
+move the readout.
 
-| Line | Meaning |
+---
+
+## 9. The Link budget panel
+
+The panel is a scrollable text box with four sections.
+
+| Section | Simple mode | Advanced mode |
+|---|---|---|
+| LINK | P_t (dBm and W), f, G_t / G_r, total cable loss, S, design M (fixed) | EIRP, f, Tx G / L, Rx G / L, misc/fade |
+| NOISE | — | B, NF, T_A, T_in, N = kT_inB, SNR_req, S = N + SNR_req, S entered, design M |
+| DISTANCES | Closure (M = 0), M = design margin, Ref. ±3 dB, user distance, M at user, in nmi and km | same |
+| BUDGET AT MARKER | Line items from P_t to Margin at the readout distance | same, plus − N, = SNR, − SNR_req |
+
+In Advanced mode the panel is longer than the window at default size; scroll it with the
+scroll bar or mouse wheel to reach the SNR and Margin lines (Figure 8). The scroll position
+is kept while you drag the readout.
+
+![Figure 8. Advanced-mode panel scrolled to the bottom.](images/fig08_info_panel_scrolled.png)
+
+**Hide info ▸** removes the panel and widens the plot; the button then reads
+**Show info ◂**.
+
+![Figure 9. Panel hidden.](images/fig09_panel_hidden.png)
+
+---
+
+## 10. Saving the plot
+
+**Save Image** opens a Save dialog (the native Windows Save As dialog on Windows; Tk's own
+dialog on Linux, shown in Figure 10). The default name is `snr_plot.png`.
+
+| Format | Extension | Type |
+|---|---|---|
+| PNG | .png | Raster, 300 dpi |
+| JPEG | .jpg, .jpeg | Raster, 300 dpi |
+| PDF | .pdf | Vector |
+| SVG | .svg | Vector |
+
+The saved figure is the current plot, including the readout at its current position, with
+the panel text placed in a box to its right, so the file is self-contained. The image is
+cropped tight to its contents; the default plot saved as PNG measured about
+2,860 × 1,400 px. The on-screen panel is not changed. A confirmation box shows the saved path.
+
+![Figure 10. Save dialog (Linux look).](images/fig10_save_dialog.png)
+
+![Figure 11. Confirmation after saving.](images/fig11_saved_message.png)
+
+![Figure 12. The saved PNG for the 400 nmi Simple-mode case (scaled down).](images/fig12_saved_image.png)
+
+---
+
+## 11. Messages, errors and known layout limits
+
+**Input errors.** Plot checks every visible field. A bad value opens an *Input error*
+box naming the field; nothing is redrawn until it is fixed.
+
+![Figure 13. Typing "9l5" in Frequency.](images/fig13_input_error.png)
+
+| Message | Cause |
 |---|---|
-| Solid blue | The margin M (or SNR in the SNR view) at each distance |
-| Thin blue dashed (with the sweep on) | The same curve with the reference 3 dB better and worse |
-| Gray dotted (Advanced only) | Margin over the entered datasheet sensitivity, P_r − S, for comparison with the noise model |
-| Red dashed vertical | Closure distance, where M = 0 |
-| Green dotted vertical, with a green dot | Design-margin distance, where M = design margin |
-| Purple dash-dot vertical | Your user distance |
+| Invalid number for: *field* | Text that is not a number |
+| Value must be finite for: *field* | `inf` or `nan` |
+| Transmit power (W) must be > 0. | P_t ≤ 0 |
+| Frequency must be > 0. / User distance must be > 0. | f or d_user ≤ 0 |
+| Cable loss must be >= 0 dB. | Negative total cable loss (Simple) |
+| Noise bandwidth must be > 0. | B ≤ 0 (Advanced) |
+| Noise figure must be >= 0 dB. | NF < 0 (Advanced) |
+| Antenna noise temperature must be >= 0 K. | T_A < 0 (Advanced) |
+| Rx cable loss must be >= 0 dB … | L_r < 0 (Advanced) |
+| Total noise temperature is 0 K … | T_A = 0 K, NF = 0 dB and L_r = 0 dB together |
+| Save failed | The file could not be written (path, permissions, file open elsewhere) |
 
-**Axes.** Distance is in nautical miles along the bottom and kilometers along the
-top. The x range is the user distance + 10 nmi (or twice the user distance below
-10 nmi). If the closure or design-margin distance is beyond that range, its line
-is not drawn, but the info panel still lists it. To see a far closure distance,
-raise the user distance or turn on **Log distance**.
+In Simple mode only the seven visible fields must be valid; a hidden Advanced field
+with unfinished text falls back to its default and does not block Plot.
 
-The curve falls 6.02 dB for every doubling of distance (20 dB per decade). On
-the log axis it is therefore a straight line.
+**Known layout limits** (observed while capturing these figures):
 
-## 7. The readout, the info panel and the status line
+- **Advanced mode needs a wider window.** At the default 1100 px width, the
+  *Requirement* group (Required SNR, Design margin) is pushed off the right edge
+  (Figure 14). On the Linux capture it needed about 1,360 px. Windows fonts are smaller,
+  so the threshold there may be lower; if you do not see the Requirement group, widen or
+  maximize the window.
+- If the readout sits at the very left edge of the x range, press on its value box or
+  the right half of the dot to grab it.
 
-**Readout.** The orange label on the curve shows the margin (or SNR) and the
-distance. Click and hold on the label or its dot and drag left or right; it slides
-along the curve and the number updates. It keeps its place when you change plot
-options or switch modes.
+![Figure 14. Advanced mode at the default 1100 × 720 px: the Requirement group is cut off.](images/fig14_advanced_default_width.png)
 
-**Link budget panel.** It updates as you drag. Its sections:
+---
 
-| Section | Contents |
-|---|---|
-| LINK | The inputs that set the received power. Advanced mode shows EIRP and the losses. |
-| NOISE (Advanced only) | Bandwidth, noise figure, antenna temperature, the noise temperature T_in, the noise floor N, the required SNR, the sensitivity implied by the noise model (S = N + SNR_req) and the sensitivity you entered |
-| DISTANCES | Closure and design-margin distances, the closure distances with the reference 3 dB better and worse, the user distance, and the margin at the user distance; nmi and km |
-| BUDGET AT MARKER | The line-item budget at the readout distance, from P_t down to the margin. Each line is a signed dB term, so you can add them up. |
+## 12. Reference values for the defaults
 
-When the closure distance is beyond 100 nmi the panel adds "Free space only: no
-horizon check". The model ignores the Earth's curvature; see Step 12 of the
-README's worked example for the radio horizon.
+Read from the app at user distance 50 nmi (92.6 km), f = 915 MHz. Use these to confirm
+a fresh install gives the same answers.
 
-Press **Hide info ▸** to give the plot the full width, and **Show info ◂** to bring
-the panel back.
+| Quantity | Simple | Advanced |
+|---|---|---|
+| P_r at 50 nmi | −83.0 dBm | −83.0 dBm |
+| L_bf at 50 nmi | 131.0 dB | 131.0 dB |
+| Reference level | S = −100.0 dBm | N + SNR_req = −107.0 dBm |
+| T_in / N | — | 1155 K / −117.0 dBm |
+| SNR at 50 nmi | — | 34.0 dB |
+| M at user (50 nmi) | +17.0 dB | +24.0 dB |
+| Closes (M = 0) | 353.63 nmi (654.9 km) | 792.23 nmi (1467.2 km) |
+| M = 20 dB at | 35.36 nmi (65.5 km) | 79.22 nmi (146.7 km) |
+| Ref. +3 dB / −3 dB closure | 250.35 / 499.52 nmi | 560.86 / 1119.06 nmi |
 
-**Status line.** Move the mouse over the plot to read distance (nmi and km),
-received power, margin, and SNR (Advanced) at the cursor without moving the
-readout.
+The README's "Worked example (app defaults)" derives each number by hand. Note that both
+closure distances far exceed the radio horizon of antennas near the ground (§1).
 
-## 8. Plot options
+---
 
-| Option | Effect |
-|---|---|
-| **Log distance** | Logarithmic x axis. Useful when the closure and design-margin distances are far apart, since every factor of 10 in distance gets the same width. |
-| **±3 dB sweep** | Adds two dashed curves: the reference level (S in Simple mode, SNR_req in Advanced) 3 dB better and 3 dB worse. In free space that scales every distance by ×1.41 or ×0.71. The panel lists the swept closure distances. |
-| **Y axis** (Advanced only) | *Margin (SNR − SNR_req)*, the default, or *SNR*. The SNR view shows the same curve shifted up by the required SNR, with the bands shifted by the same amount. |
+## 13. Planned for a later version
 
-## 9. Switching modes
-
-Both modes share one set of values. Simple mode hides fields; it never resets
-them, so you can switch back and forth freely.
-
-- **Cable loss.** Simple mode has one total cable loss; Advanced mode has separate
-  Tx and Rx cable losses. Going from Advanced to Simple, the total is L_t + L_rx.
-  When you change the total in Simple mode, the Rx share is kept and the
-  difference goes to the Tx side (the Rx share matters for noise in Advanced mode).
-  If the new total is smaller than the old Rx share, all of it becomes Rx loss.
-- **Misc/fade loss** is not applied in Simple mode. If it is not zero, the banner
-  says so.
-- **Different reference, same axis.** Simple mode measures margin against the
-  datasheet sensitivity; Advanced mode measures it against the sensitivity implied
-  by the noise model, S = N + SNR_req. With the defaults that is −107.0 dBm, 7 dB
-  better than the −100 dBm datasheet default, so Advanced mode shows 7 dB more
-  margin (closure at 792.2 nmi instead of 353.6 nmi). Neither is wrong; they
-  answer the question with different data. Enter a real datasheet sensitivity and
-  the two should agree to within a few dB. The README section
-  ["Modes"](../README.md#modes) explains why both modes plot on one axis.
-
-## 10. Saving an image
-
-Press **Save Image** and pick a format in the dialog's file-type list: PNG, JPEG,
-PDF or SVG. Images are saved at 300 dpi with the info-panel text placed to the
-right of the plot, so the file stands alone in a report. PDF and SVG are vector formats, best for documents that will be scaled or
-printed.
-
-## 11. Common tasks
-
-**Will my link close at a given distance?**
-Enter your values, set **User distance** to that distance and press **Plot**. The
-last line of DISTANCES, "M at user", is the margin there. Positive means the link
-closes; at or above the design margin means it closes with the margin you want.
-
-**How far will my link reach?**
-Read "Closes, M=0" (maximum range) and "M = 20 dB" (range with the design margin)
-under DISTANCES. If the lines are off the plot, turn on **Log distance** or raise
-the user distance.
-
-**How much more power, gain or sensitivity do I need?**
-Drag the readout to the distance you need, or set the user distance there, and read
-the margin. If it is −4 dB against a 20 dB design margin, you need 24 dB more from
-any mix of the dB inputs: power, either antenna gain, less cable loss, or better
-sensitivity (Simple) or required SNR and noise figure (Advanced). Each dB counts
-once, and each 6 dB doubles the range.
-
-**Does my datasheet sensitivity agree with the noise model?**
-In Advanced mode, compare "S=N+SNR_req" and "S entered" in the NOISE section, or
-the solid blue curve against the gray dotted curve. If the entered sensitivity is
-much worse than N + SNR_req, either the required SNR is too low or the datasheet
-includes losses the model leaves out. The README's
-["Cross-check of the noise model against a datasheet"](../README.md#requirements-and-margins-these-do-not-change-the-snr-curve)
-shows this check for a LoRa receiver.
-
-**What if the path has extra loss?**
-In Advanced mode, put the extra loss in **Misc/fade loss**: for example 3 dB for
-linear-to-circular polarization or 20 dB for 99 % Rayleigh fading (README,
-["Path"](../README.md#path)). Do not count the same fading again in the design
-margin.
-
-## 12. Error messages
-
-If a field holds something the app cannot use, **Plot** shows an "Input error"
-message and keeps the previous plot.
-
-| Message | Fix |
-|---|---|
-| Invalid number for: *field* | The field is empty or not a number. Use digits, a decimal point and a minus sign only (for example `-123`, `0.5`). |
-| Value must be finite for: *field* | `inf` or `nan` was typed. Enter a real number. |
-| Transmit power (W) must be > 0. | Enter a positive power in watts (0.1 W = 20 dBm). |
-| Frequency must be > 0. | Enter the frequency in MHz. |
-| User distance must be > 0. | Enter a positive distance in nmi. |
-| Cable loss must be >= 0 dB. | Losses are entered as positive numbers. |
-| Noise bandwidth must be > 0. | Enter the bandwidth in kHz. |
-| Noise figure must be >= 0 dB. | Noise figure cannot be negative. |
-| Antenna noise temperature must be >= 0 K. | Enter a temperature in kelvin. |
-| Rx cable loss must be >= 0 dB (passive line in the noise model). | The Rx cable is modeled as a passive line; put any gain (such as an LNA) in the Rx antenna gain and noise figure instead. |
-| Total noise temperature is 0 K (…): SNR is undefined. | T_A = 0 K, NF = 0 dB and Rx loss = 0 dB together mean no noise. Raise at least one of them. |
-
-In Simple mode, a hidden Advanced-only field with unfinished text never blocks
-the plot; the app uses that field's default instead.
-
-## 13. Limits of the model
-
-The app models free-space loss and thermal noise only. It does not include ground
-reflection, terrain, the Earth's curvature (radio horizon), atmospheric or rain
-absorption, interference, or processing gain. Fold known extra losses into
-**Misc/fade loss** and processing gain into **Required SNR**. The full list is
-under "Assumptions and limits" in the README's
-["Equations and sources"](../README.md#equations-and-sources).
+The following are in an open pull request (PR 6) and are **not** in `main` yet, so they
+are not described above: CSV export of the curve, interactive `.mplfig` and HTML exports,
+and polarization and pointing-loss inputs in Advanced mode. This guide will need a short
+update when that PR is merged.

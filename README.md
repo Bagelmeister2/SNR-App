@@ -5,8 +5,9 @@ thermal noise floor (kTB plus receiver noise figure).
 
 ![SNR-App main window in Simple mode with default inputs](docs/images/snr-app-simple.png)
 
-**How to use it:** see the [user guide](docs/USER_GUIDE.md) for a tour of the
-window, every input, reading the plot and common tasks. The sections below are
+**How to use it:** see the [user guide](docs/USER_GUIDE.md) ([PDF, 18 pages](docs/USER_GUIDE.pdf))
+for installing on Windows, every input with its units and default, both modes,
+reading the plot, the readout, the info panel and saving. The sections below are
 the quick overview and the reference (equations, inputs, worked example).
 
 Features:
