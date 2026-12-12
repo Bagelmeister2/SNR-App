@@ -28,6 +28,10 @@ py SNRvsDistance.py
 ```
 See README.txt for step-by-step Windows setup.
 
+For what each input means, how it moves the result and typical values, see
+"Inputs explained". A step-by-step hand calculation with the default inputs is in
+"Worked example (app defaults)".
+
 ## Equations and sources
 
 All quantities in dB/dBm unless noted. Linear ratios are written L, F.
@@ -73,6 +77,190 @@ Assumptions and limits:
 - The entered sensitivity is kept for comparison; the parameter box shows it
   next to the sensitivity implied by the noise model.
 
+## Inputs explained
+
+Each input below lists what it is, where it enters the equations above (eq. numbers
+refer to the table in "Equations and sources"), how strongly it moves the result,
+and typical values. Bracketed numbers are the references at the end of this file.
+"Typical" values from general practice, rather than from a cited document, are
+marked *(practice)*; check your own hardware's datasheet before relying on them.
+
+### Two rules that explain every sensitivity
+
+1. **Every input in dB adds directly to SNR.** P_r and N are sums of dB terms
+   (eq. 3, 5), so +1 dB anywhere in the signal path is +1 dB of SNR at every
+   distance, and +1 dB of noise is −1 dB of SNR.
+2. **Range scales as 10^(ΔdB/20).** FSPL grows as 20 log₁₀ d (eq. 2), so
+   - doubling distance costs 20 log₁₀ 2 = **6.02 dB**, and 10× distance costs **20 dB**;
+   - any change of Δ dB in the budget multiplies the closure distances (eq. 8) by
+     10^(Δ/20): +3 dB → ×1.41, +6 dB → ×2.0, +10 dB → ×3.16, +20 dB → ×10.
+
+### Transmitter side
+
+| Input | Units | Enters | Effect on result | Typical values |
+|---|---|---|---|---|
+| **Transmit power** P_t | W (converted to dBm: 10 log₁₀(1000 P)) | eq. 1 → EIRP → eq. 3 | +1 dB P_t = +1 dB SNR. Doubling watts = +3.01 dB, range ×1.41. 10× watts = +10 dB, range ×3.16. | LoRa chip SX1276: up to +20 dBm (0.1 W) [7]. 902–928 MHz Part 15 digital systems: 1 W (30 dBm) conducted max [9]. Aircraft ATC/Mode S transponders: 70–500 W peak (48.5–57 dBm) [13]. |
+| **Tx antenna gain** G_t | dBi | eq. 1 | dB for dB, same as P_t. In this model gain is a fixed number; it does not change with frequency. | Isotropic 0 dBi; half-wave dipole 2.15 dBi [14]; electrically short handheld whips are below a dipole [14]; Yagis and patch arrays 6–15 dBi *(practice)*; dish G = η(πD/λ)² with η ≈ 0.55–0.7 [14] (a 4 ft dish at 12 GHz ≈ 41.5 dBi). |
+| **Tx cable loss** L_t | dB | eq. 1 | −1 dB L_t = +1 dB SNR. Only reduces signal (Tx side adds no receiver noise). Include connectors and any filter/diplexer. | LMR-400 at 900 MHz: 3.9 dB / 100 ft (12.8 dB / 100 m) [10], so the 1 dB default ≈ 25 ft of LMR-400. Thin RG-58-class cable is several times worse *(practice)*. |
+
+Note on regulatory limits: under 47 CFR 15.247(b)(4), a 902–928 MHz device using an
+antenna above 6 dBi must cut conducted power by the excess gain [9]. The defaults
+(1 W into 10 dBi) are 4 dB over that rule for an unlicensed device; a compliant
+setup would be about 4 dB worse in every number below (range ×0.63).
+
+### Path
+
+| Input | Units | Enters | Effect on result | Typical values |
+|---|---|---|---|---|
+| **Frequency** f | MHz | eq. 2 (+20 log₁₀ f) | With fixed antenna gains, doubling f costs 6.02 dB (range ×0.5). Does **not** affect noise in this model. With fixed antenna *size* (dishes), gain rises 20 log₁₀ f at each end, so higher f can win overall [2], [14]. | 902–928 MHz ISM (default 915) [9]; 1090 MHz ATC/ADS-B replies [13]; 1575.42 MHz GPS L1 [11]; ~12 GHz Ku-band satellite downlink *(practice)*. |
+| **Misc/fade loss** L_misc | dB | eq. 3 | dB for dB loss of SNR, at every distance. Use it for everything the free-space model leaves out. | 0 dB for clear line of sight. Polarization mismatch: 3 dB for linear-to-circular, large for cross-polarized linear [14]. Rain at Ku band: per [18]. Multipath (Rayleigh) fading, see derivation below: ≈10 dB for 90 %, **20 dB for 99 %**, 30 dB for 99.9 % availability [15]. |
+
+**Rayleigh fade depth (derivation).** In a Rayleigh channel the received power p is
+exponentially distributed about its mean p̄ [15]: P(p < x p̄) = 1 − e^(−x).
+For an outage probability P_out, x = −ln(1 − P_out), so the needed allowance is
+−10 log₁₀(−ln(1 − P_out)) dB: P_out = 10 % → 9.8 dB, 1 % → 20.0 dB, 0.1 % → 30.0 dB.
+
+### Receiver side and noise
+
+| Input | Units | Enters | Effect on result | Typical values |
+|---|---|---|---|---|
+| **Rx antenna gain** G_r | dBi | eq. 3 | +1 dB = +1 dB SNR. The model treats antenna noise separately (T_A), so gain raises signal only. | Same range as G_t above. |
+| **Rx cable loss** L_rx | dB, ≥ 0 | eq. 3 (signal) **and** eq. 4 (noise) | Always lowers the signal dB for dB. With T_A = 290 K the line is at the same temperature as the antenna, so noise at the receiver input is unchanged and SNR drops exactly L_rx dB. With a cold antenna (T_A < 290 K) the cable also **adds** noise, so it costs more than L_rx. This is why LNAs are mounted at the antenna. | Same cables as Tx side [10]; 0.1–0.5 dB if the LNA is at the antenna *(practice)*. |
+| **Rx noise figure** NF | dB, ≥ 0 | eq. 4: T₀(F − 1) | With T_A = 290 K, N = kT₀B + NF (+1 dB NF = −1 dB SNR exactly). With a cold antenna, a low NF matters much more (see what-ifs below). | SX1276-class LoRa receivers: ≈6 dB assumed by Semtech [8]; discrete low-noise amplifiers 0.5–2 dB *(practice)*; integrated transceivers 3–10 dB *(practice)*. |
+| **Antenna noise temp** T_A | K | eq. 4: T_A / L | Sets the noise the antenna itself collects. 290 K means the antenna sees the warm Earth (or you do not know better). Lower T_A only helps if NF and L_rx are also low. | Terrestrial antenna pointed at the horizon: ≈290 K. Earth-station antenna looking at clear sky at 1–10 GHz: tens of K [6] Sec. 3.1. Below ~250 MHz man-made noise dominates: ITU-R P.372 residential, F_am = 72.5 − 27.7 log₁₀ f(MHz) dB, T_A = 290·10^(F_am/10) [6] Table 1 → ≈14,900 K at 100 MHz, ≈420,000 K at 30 MHz. |
+| **Noise bandwidth** B | kHz | eq. 5 (+10 log₁₀ B) | Doubling B = −3.01 dB SNR; 10× B = −10 dB. Narrower is better for SNR but limits data rate. | LoRa: 7.8–500 kHz (125 kHz default) [7]; narrowband land-mobile FM: 12.5 kHz channels *(practice)*; GPS C/A: ≈2 MHz main lobe (1.023 Mchip/s) [11]; Wi-Fi: 20–160 MHz *(practice)*. |
+
+Noise what-ifs (rest of the defaults unchanged, ΔN relative to the default 1155 K):
+
+| T_A (K) | L_rx (dB) | NF (dB) | T_in (K) | ΔN = Δ(−SNR) (dB) |
+|---|---|---|---|---|
+| 290 | 1 | 6 | 1155 | 0.00 (default) |
+| 290 | 1 | 7 | 1453 | +1.00 |
+| 50 | 1 | 6 | 964 | −0.78 |
+| 290 | 0 | 1 | 365 | −5.00 |
+| 50 | 1 | 1 | 174 | −8.21 |
+| 50 | 0 | 1 | 125 | −9.65 |
+
+Lowering T_A from 290 K to 50 K gains only 0.78 dB with a 6 dB NF receiver, but
+9.65 dB with a 1 dB NF LNA at the antenna (L_rx = 0). The receiver noise has to
+be small before a cold sky is worth anything.
+
+### Requirements and margins (these do not change the SNR curve)
+
+| Input | Units | Enters | Effect on result | Typical values |
+|---|---|---|---|---|
+| **Required SNR** SNR_req | dB | eq. 7, 8; red guide line | Moves the closure line and both closure distances; the SNR curve itself is unchanged. +1 dB requirement = closure distance ×0.89. Convert from E_b/N₀: SNR = E_b/N₀ + 10 log₁₀(R_b / B) [16]. | LoRa SF7 to SF12: −7.5 to −20 dB (spreading gain makes it negative) [7]. Uncoded BPSK at BER 10⁻⁵: E_b/N₀ = 9.6 dB [16]. DVB-S2: E_s/N₀ from −2.35 dB (QPSK 1/4) to 16.05 dB (32APSK 9/10) [12]. The 10 dB default is conservative for LoRa. |
+| **Design margin** | dB | green guide line; eq. 8 with target N + SNR_req + margin | Moves the design-margin distance by 10^(−Δ/20); does not touch the curves. The design-margin distance is always the closure distance × 10^(−margin/20) (20 dB → ÷10). | Margin covers what the model does not: fading, aging, pointing, interference. Fixed line-of-sight links commonly carry 3–10 dB *(practice)*; the 20 dB default is about the 99 % Rayleigh fade depth derived above. Do not count fading twice in both Misc/fade loss and here. |
+| **Rx min sensitivity** S | dBm | dashed curve only: P_r − S | Shown for comparison with a datasheet; it does not enter the noise model. If the noise model is right, S ≈ N + SNR_req. | SX1276 at 125 kHz: −123 dBm (SF7) to −136 dBm (SF12) [7]. Mode S transponder MTL: −74 ± 3 dBm [13]. GPS L1 C/A minimum received signal: −158.5 dBW = −128.5 dBm, below the thermal noise in its band; it works because despreading adds processing gain [11]. |
+| **User distance** | nmi | evaluation point only | Picks where the SNR marker sits and sets the plot range. It does not change any curve. | Must also be within the radio horizon, which free space ignores (see the worked example). |
+
+**Cross-check of the noise model against a datasheet.** Semtech writes LoRa
+sensitivity as S = −174 + 10 log₁₀ B + NF + SNR [8]. For B = 125 kHz, NF = 6 dB and
+SF12 (SNR = −20 dB) [7]: −174 + 50.97 + 6 − 20 = **−137.0 dBm**, against the
+datasheet's measured −136 dBm [7]. The app's defaults are this same receiver with
+SNR_req = +10 dB instead of −20 dB.
+
+## Worked example (app defaults)
+
+Inputs: P_t = 1 W, G_t = 10 dBi, L_t = 1 dB, f = 915 MHz, G_r = 10 dBi, L_rx = 1 dB,
+S = −100 dBm, d = 50 nmi, B = 125 kHz, NF = 6 dB, T_A = 290 K, SNR_req = 10 dB,
+L_misc = 0 dB, design margin = 20 dB.
+
+Every number below was checked against the app: the code's own functions were run
+headless and the plot's parameter box reads EIRP 39.0 dBm, T_in = 1155 K,
+N = −117.0 dBm, S (N+SNR_req) = −107.0 dBm, SNR 34.0 dB @ 50.00 nmi,
+SNR = req @ 792.23 nmi, SNR = req+20 dB @ 79.22 nmi.
+
+**Step 1. Transmit power in dBm.**
+P_t = 10 log₁₀(1 W × 1000 mW/W) = **30.00 dBm**
+
+**Step 2. EIRP (eq. 1).**
+EIRP = 30.00 + 10 − 1 = **39.00 dBm** (7.9 W)
+
+**Step 3. Distance.**
+d = 50 nmi × 1.852 km/nmi = **92.60 km** (57.54 statute mi)
+
+**Step 4. Free-space path loss (eq. 2).**
+
+| Term | Value (dB) |
+|---|---|
+| Constant 20 log₁₀(4π·10⁹ / c) | 32.4478 |
+| 20 log₁₀(915) | 59.2284 |
+| 20 log₁₀(92.60) | 39.3322 |
+| **L_bf** | **131.0084** |
+
+**Step 5. Received power at the receiver input (eq. 3).**
+P_r = 39.00 − 0 − 131.01 + 10 − 1 = **−83.01 dBm**
+
+**Step 6. Noise temperature at the receiver input (eq. 4).**
+L = 10^(1/10) = 1.2589, F = 10^(6/10) = 3.9811
+
+| Term | Expression | Value (K) |
+|---|---|---|
+| Antenna through cable | T_A / L = 290 / 1.2589 | 230.36 |
+| Cable's own noise | T₀(1 − 1/L) = 290 × 0.20567 | 59.64 |
+| Receiver | T₀(F − 1) = 290 × 2.9811 | 864.51 |
+| **T_in** | | **1154.51** |
+
+The first two terms sum to exactly 290 K because T_A = T₀, so T_in = F·T₀ and the
+cable has not changed the noise (it cost 1 dB of signal in step 5).
+
+**Step 7. Noise power (eq. 5).**
+
+| Term | Value |
+|---|---|
+| kT₀ = 10 log₁₀(1.380649×10⁻²³ × 290 × 1000) | −173.98 dBm/Hz |
+| + 10 log₁₀(T_in / T₀) = 10 log₁₀ F | +6.00 dB |
+| + 10 log₁₀ B = 10 log₁₀(125,000) | +50.97 dB |
+| **N** | **−117.01 dBm** |
+
+**Step 8. SNR at 50 nmi (eq. 6).**
+SNR = −83.01 − (−117.01) = **34.00 dB**
+
+**Step 9. Margins at 50 nmi.**
+
+| Margin | Calculation | Value |
+|---|---|---|
+| Over required SNR | 34.00 − 10 | **24.00 dB** |
+| Over required SNR + design margin | 34.00 − 30 | **4.00 dB** |
+| Over entered sensitivity (dashed curve) | −83.01 − (−100) | 16.99 dB |
+| Over noise-model sensitivity | −83.01 − (−107.01) | 24.00 dB |
+
+**Step 10. Sensitivity implied by the noise model (eq. 7).**
+S = N + SNR_req = −117.01 + 10 = **−107.01 dBm**. The entered default (−100 dBm) is
+7 dB more pessimistic than the noise model; −107 dBm is the value consistent with
+the other defaults. The default has not been changed; the dashed curve simply sits
+7 dB below the SNR − SNR_req line.
+
+**Step 11. Closure distances (eq. 8).** Because FSPL is 20 log₁₀ d, the margin at
+a known distance converts straight to range:
+
+| Point | Calculation | Distance |
+|---|---|---|
+| SNR = SNR_req (link closes) | 50 nmi × 10^(24.00/20) = 50 × 15.845 | **792.2 nmi** (1467 km) |
+| SNR = SNR_req + 20 dB | 50 nmi × 10^(4.00/20) = 50 × 1.585 | **79.22 nmi** (146.7 km) |
+
+Eq. 8 directly gives the same result; e.g. for closure, P_r,target = −107.01 dBm:
+rhs = 39 − 0 + 10 − 1 + 107.01 − 32.45 − 59.23 = 63.33 dB, d = 10^(63.33/20) =
+1467 km = 792.2 nmi.
+
+**Step 12. Reality check: radio horizon.** Free space assumes a clear line of
+sight, which the curvature of the Earth limits. With the standard 4/3 effective
+Earth radius [17], the radio horizon from an antenna at height h is
+d = √(2 · (4/3) · 6371 km · h), which works out to **d ≈ 1.23 √h(ft) nmi**. The total
+path is the sum of both ends' horizons:
+
+| Link | Equal heights needed at both ends | One end on the ground (h ≈ 0) |
+|---|---|---|
+| 50 nmi | ≈ 414 ft each | ≈ 1,660 ft |
+| 79.2 nmi | ≈ 1,040 ft each | ≈ 4,160 ft |
+| 792 nmi | ≈ 104,000 ft each (not ground-to-ground) | ≈ 415,000 ft |
+
+So the defaults describe an air-to-ground or air-to-air link; between two masts at
+ground level the horizon, terrain and Fresnel-zone clearance, not FSPL, limit
+range. 792 nmi closure is only meaningful for, e.g., aircraft at altitude or a
+satellite path.
+
 References:
 1. ITU-R Recommendation P.525-5 (11/2024), *Calculation of free-space attenuation*,
    Sec. 2.3, eq. (6). https://www.itu.int/rec/R-REC-P.525
@@ -87,6 +275,38 @@ References:
    (k and c exact). NIST value of k: https://physics.nist.gov/cgi-bin/cuu/Value?k
 6. ITU-R Recommendation P.372-18 (09/2026), *Radio noise* (external noise and
    antenna noise temperature). https://www.itu.int/rec/R-REC-P.372
+7. Semtech, *SX1276/77/78/79 Datasheet*, Rev. 7, May 2020: Table 9 (PA_BOOST
+   +20 dBm), Table 10 (sensitivity at 125 kHz: −123 dBm SF7 to −136 dBm SF12),
+   Sec. 4.1.1.2 (demodulator SNR −5 dB SF6 to −20 dB SF12), LoRa bandwidths
+   7.8–500 kHz. https://www.semtech.com/products/wireless-rf/lora-connect/sx1276
+8. Semtech, AN1200.22, *LoRa Modulation Basics*, Rev. 2, May 2015, Sec. 4
+   (sensitivity = −174 + 10 log₁₀ B + NF + SNR, NF = 6 dB).
+9. 47 CFR § 15.247(b)(3)–(b)(4), 902–928 MHz: 1 W conducted, reduced dB for dB
+   for antenna gain above 6 dBi. https://www.ecfr.gov/current/title-47/part-15/section-15.247
+10. Times Microwave Systems, *LMR-400 Flexible Low Loss Coaxial Cable* datasheet
+    (3.9 dB/100 ft at 900 MHz). https://www.timesmicrowave.com
+11. *IS-GPS-200N*, Navstar GPS Space Segment/Navigation User Interfaces, Sec. 3.3.1.6
+    and Table 3-Va (L1 C/A minimum received power −158.5 dBW at a 3 dBi linear
+    antenna). https://www.gps.gov/technical/icwg/IS-GPS-200N.pdf
+12. ETSI EN 302 307 V1.3.1 (DVB-S2), Table 13 (ideal E_s/N₀ at quasi-error-free
+    for each MODCOD). https://www.etsi.org/deliver/etsi_EN/302300_302399/302307/01.03.01_20/en_302307v010301a.pdf
+13. 14 CFR Part 43, Appendix F, *ATC Transponder Tests and Inspections* (peak power
+    18.5–21.0 dBW minimum, 27.0 dBW maximum; Mode S MTL −74 ± 3 dBm).
+    https://www.law.cornell.edu/cfr/text/14/appendix-F_to_part_43
+14. C. A. Balanis, *Antenna Theory: Analysis and Design*, 4th ed., Wiley, 2016:
+    Ch. 2 (gain, aperture efficiency, polarization loss factor), Ch. 4 (half-wave
+    dipole, 2.15 dBi), Ch. 15 (reflector antennas).
+15. T. S. Rappaport, *Wireless Communications: Principles and Practice*, 2nd ed.,
+    Prentice Hall, 2002, Ch. 5 (Rayleigh fading distribution).
+16. B. Sklar, *Digital Communications: Fundamentals and Applications*, 2nd ed.,
+    Prentice Hall, 2001: Ch. 3 (E_b/N₀ and SNR: SNR = (E_b/N₀)(R_b/W)) and Ch. 4
+    (BPSK bit-error probability, E_b/N₀ = 9.6 dB at 10⁻⁵).
+17. ITU-R Recommendation P.834, *Effects of tropospheric refraction on
+    radiowave propagation* (effective Earth radius factor k = 4/3).
+    https://www.itu.int/rec/R-REC-P.834
+18. ITU-R Recommendations P.838 (*Specific attenuation model for rain*) and P.618
+    (*Propagation data and prediction methods for Earth-space systems*).
+    https://www.itu.int/rec/R-REC-P.838 , https://www.itu.int/rec/R-REC-P.618
 
 Plot range:
 - The x axis scales with the user distance (user + 10 nmi, or 2x the
