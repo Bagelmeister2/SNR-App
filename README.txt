@@ -10,7 +10,7 @@ It reads no input files; all parameters are entered in the window.
 Required Libraries
 ---------------------------------------------------------
 1. numpy         (>= 1.21) numerical calculations
-2. matplotlib    (>= 3.6)  plotting and the embedded figure
+2. matplotlib    (>= 3.7)  plotting and the embedded figure
 3. tkinter                 GUI toolkit; ships with the python.org
                            Windows installer (keep "tcl/tk and IDLE"
                            checked during installation)

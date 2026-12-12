@@ -165,3 +165,80 @@ def test_distance_grid():
     g = lc.distance_grid(0.1, 100.0, log=True, n=4)
     assert g == pytest.approx([0.1, 1.0, 10.0, 100.0])
     assert np.all(np.diff(lc.distance_grid(0.1, 100.0)) > 0)
+
+
+# --- Polarization and pointing loss (Advanced) -------------------------------
+@pytest.mark.parametrize("mode, angle, xpd, expected", [
+    ("linear", 0.0, math.inf, 0.0),
+    ("linear", 45.0, math.inf, 10 * math.log10(2)),          # cos^2 45 = 1/2 [7]
+    ("linear", 60.0, math.inf, -20 * math.log10(0.5)),       # cos 60 = 1/2 -> 6.02 dB
+    ("lin_circ", 0.0, 20.0, 10 * math.log10(2)),             # 3.01 dB [7]
+    ("circ_same", 0.0, 20.0, 0.0),
+    ("circ_opp", 0.0, 20.0, 20.0),                           # capped at XPD
+    ("linear", 90.0, 20.0, 20.0),                            # cross-pol capped at XPD
+    ("linear", 90.0, 30.0, 30.0),
+])
+def test_polarization_loss(mode, angle, xpd, expected):
+    assert lc.polarization_loss_db(mode, angle, xpd) == pytest.approx(expected, abs=1e-9)
+
+
+def test_polarization_xpd_floor_formula():
+    # 80 deg, XPD 20 dB: PLF = cos^2 80 + sin^2 80 * 0.01
+    c2 = math.cos(math.radians(80)) ** 2
+    expected = -10 * math.log10(c2 + (1 - c2) * 0.01)
+    assert lc.polarization_loss_db("linear", 80.0, 20.0) == pytest.approx(expected)
+
+
+def test_ideal_cross_pol_is_infinite():
+    assert math.isinf(lc.polarization_loss_db("circ_opp", 0.0, math.inf))
+
+
+@pytest.mark.parametrize("err, bw, expected", [
+    (0.0, 10.0, 0.0),
+    (5.0, 10.0, 3.0),      # half the 3 dB beamwidth -> 3 dB, by definition [8]
+    (10.0, 10.0, 12.0),
+    (1.0, 2.0, 3.0),
+])
+def test_pointing_loss(err, bw, expected):
+    assert lc.pointing_loss_db(err, bw) == pytest.approx(expected)
+
+
+def test_pointing_matches_itu_s672_main_lobe():
+    # S.672: G = Gm - 3 (psi / psi_b)^2 with psi_b = theta_3dB / 2 [8]
+    psi, theta3 = 3.7, 11.0
+    assert lc.pointing_loss_db(psi, theta3) == pytest.approx(3 * (psi / (theta3 / 2)) ** 2)
+
+
+def test_antenna_losses_enter_advanced_budget_only():
+    base = lc.budget(lc.LinkParams(), "advanced")
+    p = lc.LinkParams(pol_mode="lin_circ", tx_point_err_deg=5.0, tx_bw3_deg=10.0,
+                      rx_point_err_deg=2.0, rx_bw3_deg=20.0)
+    b = lc.budget(p, "advanced")
+    total = 10 * math.log10(2) + 3.0 + 12 * 0.01
+    assert float(base.margin_db(50.0) - b.margin_db(50.0)) == pytest.approx(total)
+    assert b.closure_nmi / base.closure_nmi == pytest.approx(10 ** (-total / 20))
+    s = lc.budget(p, "simple")
+    assert s.hidden_loss_db == pytest.approx(total)
+    assert s.closure_nmi == pytest.approx(lc.budget(lc.LinkParams(), "simple").closure_nmi)
+
+
+def test_defaults_add_no_antenna_loss():
+    b = lc.budget(lc.LinkParams(), "advanced")
+    assert b.losses == {"pol": 0.0, "point_tx": 0.0, "point_rx": 0.0}
+    assert float(b.snr_db(50.0)) == pytest.approx(33.998, abs=1e-3)
+
+
+def test_pointing_outside_main_lobe_adds_note():
+    b = lc.budget(lc.LinkParams(rx_point_err_deg=80.0, rx_bw3_deg=60.0), "advanced")
+    assert len(b.notes) == 1 and "Rx" in b.notes[0]
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(pol_mode="elliptical"),
+    dict(xpd_db=-1.0),
+    dict(tx_bw3_deg=0.0),
+    dict(rx_point_err_deg=-1.0),
+])
+def test_antenna_validation(kwargs):
+    with pytest.raises(ValueError):
+        lc.budget(lc.LinkParams(**kwargs), "advanced")
