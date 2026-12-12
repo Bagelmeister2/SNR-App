@@ -13,6 +13,7 @@ red M < 0 (link does not close), amber 0 <= M < design margin, green M >= design
 from __future__ import annotations
 
 import math
+import textwrap
 from dataclasses import dataclass
 
 import numpy as np
@@ -21,8 +22,17 @@ import linkcore as lc
 
 VIEWS = ("margin", "snr")
 BAND_ALPHA = 0.12
+READOUT_GID = "snr-readout"    # tags the readout artists so a reopened figure can replace them
 SUMMARY_WIDTH = 40          # info-panel width in characters; summary lines fit in it
 BAND_COLORS = {"red": "#d62728", "amber": "#ff9f1c", "green": "#2ca02c"}
+
+
+def nmi_to_km(x):
+    return x * lc.KM_PER_NMI
+
+
+def km_to_nmi(x):
+    return x / lc.KM_PER_NMI
 
 
 @dataclass
@@ -69,11 +79,12 @@ class DraggableReadout:
         # would otherwise be cut in half
         (self.dot,) = ax.plot([x0], [y0], marker="o", markersize=7, color="C1",
                               markeredgecolor="white", zorder=6, label="_readout",
-                              clip_on=False)
+                              clip_on=False, gid=READOUT_GID)
         self.label = ax.annotate(
             formatter(x0, y0), xy=(x0, y0), xytext=(9, 9), textcoords="offset points",
             fontsize=9, fontfamily="monospace", zorder=7,
             bbox=dict(boxstyle="round,pad=0.35", fc="white", ec="C1", lw=1.2, alpha=0.95),
+            gid=READOUT_GID,
         )
         self.x, self.y = x0, y0
         self._place_label()
@@ -119,6 +130,9 @@ class DraggableReadout:
             self.on_move(x, y)
 
     def on_press(self, event):
+        toolbar = getattr(self.canvas, "toolbar", None)
+        if toolbar is not None and toolbar.mode:
+            return   # zoom or pan is active in the toolbar; leave the press to it
         if event.button == 1 and self.hit(event):
             self.dragging = True
             # Keep the grab point under the cursor instead of jumping the dot to it
@@ -169,6 +183,7 @@ def draw_link_plot(fig, b: lc.LinkBudget, *, view="margin", log_x=False, sweep=F
     y = b.margin_db(d) + off
 
     fig.clf()
+    fig.set_layout_engine("constrained")
     ax = fig.add_subplot(111)
     if log_x:
         ax.set_xscale("log")
@@ -189,11 +204,12 @@ def draw_link_plot(fig, b: lc.LinkBudget, *, view="margin", log_x=False, sweep=F
         labels = ("M < 0: link does not close",
                   f"0 ≤ M < {b.design_margin_db:g} dB",
                   f"M ≥ {b.design_margin_db:g} dB design margin")
-    ax.axhspan(ylo, lo_edge, color=BAND_COLORS["red"], alpha=BAND_ALPHA, lw=0, label=labels[0])
+    # Bands run 1000 dB past the view so they still fill it after a toolbar zoom-out
+    ax.axhspan(ylo - 1e3, lo_edge, color=BAND_COLORS["red"], alpha=BAND_ALPHA, lw=0, label=labels[0])
     if hi_edge > lo_edge:
         ax.axhspan(lo_edge, hi_edge, color=BAND_COLORS["amber"], alpha=BAND_ALPHA, lw=0,
                    label=labels[1])
-    ax.axhspan(max(hi_edge, lo_edge), yhi, color=BAND_COLORS["green"], alpha=BAND_ALPHA, lw=0,
+    ax.axhspan(max(hi_edge, lo_edge), yhi + 1e3, color=BAND_COLORS["green"], alpha=BAND_ALPHA, lw=0,
                label=labels[2])
     ax.set_ylim(ylo, yhi)
     ax.set_xlim(xmin, xmax)
@@ -229,12 +245,14 @@ def draw_link_plot(fig, b: lc.LinkBudget, *, view="margin", log_x=False, sweep=F
     ax.set_xlabel("Distance (nmi)")
     ax.set_ylabel(spec.ylabel)
     ax.grid(True, which="both", alpha=0.5)
-    ax2 = ax.secondary_xaxis("top", functions=(lambda x: x * lc.KM_PER_NMI,
-                                               lambda x: x / lc.KM_PER_NMI))
+    # Module-level functions (not lambdas) so the figure can be pickled for export
+    ax2 = ax.secondary_xaxis("top", functions=(nmi_to_km, km_to_nmi))
     ax2.set_xlabel("Distance (km)")
-    # Legend below the axes so it never covers the curve, markers or readout
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=3, fontsize=8,
-              frameon=False, columnspacing=1.2, handlelength=1.8)
+    # Figure-level legend in the constrained-layout margin below the axes: it never
+    # covers the curve, markers or readout, and the layout makes room for it
+    handles, labels = ax.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside lower center", ncol=3, fontsize=8,
+               frameon=False, columnspacing=1.2, handlelength=1.8)
 
     x0 = p.user_dist_nmi if marker_nmi is None else marker_nmi
     readout = DraggableReadout(ax, d, y, x0, lambda x, v: fmt_readout(spec, x, v), on_move)
@@ -294,6 +312,11 @@ def summary_text(b: lc.LinkBudget, marker_nmi: float) -> str:
                  f"  Tx G / L     {p.tx_gain_dbi:+.1f} / {_neg(p.tx_loss_db):+.1f} dB",
                  f"  Rx G / L     {p.rx_gain_dbi:+.1f} / {_neg(p.rx_loss_db):+.1f} dB",
                  f"  Misc/fade    {_neg(p.misc_loss_db):+9.1f} dB",
+                 "ANTENNA LOSSES",
+                 f"  Pol. pair    {lc.POL_MODES[p.pol_mode]}",
+                 f"  L_pol        {_neg(b.losses['pol']):+9.2f} dB",
+                 f"  L_point,t    {_neg(b.losses['point_tx']):+9.2f} dB",
+                 f"  L_point,r    {_neg(b.losses['point_rx']):+9.2f} dB",
                  "NOISE",
                  f"  B            {p.noise_bw_khz:9g} kHz",
                  f"  NF           {p.nf_db:9.1f} dB",
@@ -318,6 +341,9 @@ def summary_text(b: lc.LinkBudget, marker_nmi: float) -> str:
              f"  {'M at user':<13}{float(b.margin_db(p.user_dist_nmi)):+10.1f} dB"]
     if b.closure_nmi > 100.0:
         rows.append("  Free space only: no horizon check")
+    for note in b.notes:
+        rows += textwrap.wrap("! " + note, SUMMARY_WIDTH, initial_indent="  ",
+                              subsequent_indent="    ")
     rows += ["", f"BUDGET AT MARKER {marker_nmi:.2f} nmi"]
     for name, val in b.line_items(marker_nmi):
         if name.startswith("="):

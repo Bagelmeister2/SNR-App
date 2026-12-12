@@ -23,6 +23,15 @@ Equations and sources (see README.md, "Equations and sources"):
     https://physics.nist.gov/cgi-bin/cuu/Value?k
 [6] ITU-R P.372-18 (09/2026), "Radio noise" (external/antenna noise
     temperature). https://www.itu.int/rec/R-REC-P.372
+[7] C. A. Balanis, Antenna Theory: Analysis and Design, 4th ed., Wiley, 2016,
+    Sec. 2.12.2 "Polarization Loss Factor and Efficiency": PLF = |rho_w . rho_a|^2
+    = |cos psi_p|^2 for linear polarizations; 1/2 (-3.01 dB) for linear vs.
+    circular; 0 for orthogonal polarizations (cross-pol linear, RHCP vs. LHCP).
+[8] ITU-R S.672-4 (09/1997), "Satellite antenna radiation pattern for use as a
+    design objective...", recommends 1 and Annex 1 region I:
+    G(psi) = G_m - 3 (psi / psi_b)^2 dBi for 0 <= psi <= a psi_b, with psi_b one
+    half of the 3 dB beamwidth and a = 2.58 for -20 dB side lobes.
+    https://www.itu.int/rec/R-REC-S.672
 """
 from __future__ import annotations
 
@@ -37,6 +46,16 @@ SIMPLE_DESIGN_MARGIN_DB = 20.0  # Simple mode: fixed design margin over sensitiv
 SWEEP_DB = 3.0              # +/- sweep applied to the margin reference level
 
 MODES = ("simple", "advanced")
+
+# Polarization pairs (Tx antenna vs. Rx antenna) for the polarization loss [7]
+POL_MODES = {
+    "linear": "Linear–linear (angle ψ)",
+    "lin_circ": "Linear–circular",
+    "circ_same": "Circular, same hand",
+    "circ_opp": "Circular, opposite hand",
+}
+# Main-lobe limit of the parabolic pointing model: a * psi_b = 2.58 * theta_3dB / 2 [8]
+POINTING_MODEL_LIMIT = 2.58 / 2.0
 
 # --- Physical constants -----------------------------------------------------
 K_BOLTZMANN = 1.380649e-23  # J/K, exact by definition [5]
@@ -109,6 +128,48 @@ def split_cable_loss(total_db: float, prev_rx_db: float) -> tuple[float, float]:
     return total_db - rx, rx
 
 
+def polarization_loss_db(mode: str, angle_deg: float = 0.0, xpd_db: float = math.inf) -> float:
+    """Polarization mismatch loss (dB, >= 0) between Tx and Rx antennas.
+
+    Ideal antennas [7]: PLF = cos^2(psi) for two linear polarizations at angle psi,
+    1/2 (3.01 dB) for linear vs. circular, 1 for circular of the same hand and 0 for
+    opposite hands. A perfect null is not physical: every real antenna has a finite
+    cross-polar discrimination (XPD, dB). As an approximation the cross-polar
+    response is added in power, XPD dB below the co-polar response:
+        PLF = cos^2(psi) + sin^2(psi) * 10^(-XPD/10)      (linear-linear)
+        PLF = 10^(-XPD/10)                                 (circular, opposite hand)
+    so the loss is capped at XPD dB. xpd_db = inf gives the ideal result of [7].
+    """
+    leak = 0.0 if math.isinf(xpd_db) else 10.0 ** (-xpd_db / 10.0)
+    if mode == "linear":
+        c2 = math.cos(math.radians(angle_deg)) ** 2
+        plf = c2 + (1.0 - c2) * leak
+    elif mode == "lin_circ":
+        plf = 0.5
+    elif mode == "circ_same":
+        plf = 1.0
+    elif mode == "circ_opp":
+        plf = leak
+    else:
+        raise ValueError(f"Unknown polarization pair: {mode}")
+    if plf <= 0.0:
+        return math.inf
+    return -10.0 * math.log10(plf)
+
+
+def pointing_loss_db(error_deg: float, beamwidth_3db_deg: float) -> float:
+    """Antenna pointing loss (dB) for a pointing error off boresight.
+
+    ITU-R S.672 main-lobe pattern [8]: G(psi) = G_m - 3 (psi / psi_b)^2 with
+    psi_b = theta_3dB / 2, i.e. L = 12 (theta / theta_3dB)^2 dB. At theta = theta_3dB / 2
+    this gives 3 dB, consistent with the definition of the 3 dB beamwidth. Valid in the
+    main lobe, theta <= POINTING_MODEL_LIMIT * theta_3dB (= 1.29 theta_3dB) [8].
+    """
+    if beamwidth_3db_deg <= 0:
+        raise ValueError("3 dB beamwidth must be > 0 deg.")
+    return 12.0 * (error_deg / beamwidth_3db_deg) ** 2
+
+
 # --- Parameters ---------------------------------------------------------------
 @dataclass
 class LinkParams:
@@ -128,6 +189,13 @@ class LinkParams:
     snr_req_db: float = 10.0
     misc_loss_db: float = 0.0
     design_margin_db: float = 20.0
+    pol_mode: str = "linear"
+    pol_angle_deg: float = 0.0
+    xpd_db: float = 20.0
+    tx_point_err_deg: float = 0.0
+    tx_bw3_deg: float = 60.0
+    rx_point_err_deg: float = 0.0
+    rx_bw3_deg: float = 60.0
 
     @property
     def cable_loss_total_db(self) -> float:
@@ -150,7 +218,16 @@ FIELD_LABELS = {
     "snr_req_db": "Required SNR (dB)",
     "misc_loss_db": "Misc/fade loss (dB)",
     "design_margin_db": "Design margin (dB)",
+    "pol_mode": "Polarization pair",
+    "pol_angle_deg": "Pol. angle ψ (deg)",
+    "xpd_db": "Cross-pol discrim. XPD (dB)",
+    "tx_point_err_deg": "Tx pointing error (deg)",
+    "tx_bw3_deg": "Tx 3 dB beamwidth (deg)",
+    "rx_point_err_deg": "Rx pointing error (deg)",
+    "rx_bw3_deg": "Rx 3 dB beamwidth (deg)",
 }
+# Fields that hold a choice (key of the given dict) instead of a number
+CHOICE_FIELDS = {"pol_mode": POL_MODES}
 
 
 def validate(p: LinkParams, mode: str) -> None:
@@ -159,6 +236,10 @@ def validate(p: LinkParams, mode: str) -> None:
         raise ValueError(f"Unknown mode: {mode}")
     for f in fields(p):
         v = getattr(p, f.name)
+        if f.name in CHOICE_FIELDS:
+            if v not in CHOICE_FIELDS[f.name]:
+                raise ValueError(f"Invalid choice for: {FIELD_LABELS[f.name]}")
+            continue
         if not math.isfinite(v):
             raise ValueError(f"Value must be finite for: {FIELD_LABELS[f.name]}")
     if p.tx_power_w <= 0:
@@ -182,6 +263,22 @@ def validate(p: LinkParams, mode: str) -> None:
     if rx_input_noise_temp_k(p.t_ant_k, p.rx_loss_db, p.nf_db) <= 0:
         raise ValueError("Total noise temperature is 0 K (T_A = 0 K, NF = 0 dB, "
                          "Rx loss = 0 dB): SNR is undefined. Raise at least one.")
+    if p.xpd_db < 0:
+        raise ValueError("Cross-pol discrimination must be >= 0 dB.")
+    for end in ("tx", "rx"):
+        if getattr(p, f"{end}_bw3_deg") <= 0:
+            raise ValueError(f"{end.capitalize()} 3 dB beamwidth must be > 0 deg.")
+        if getattr(p, f"{end}_point_err_deg") < 0:
+            raise ValueError(f"{end.capitalize()} pointing error must be >= 0 deg.")
+
+
+def antenna_losses_db(p: LinkParams) -> dict:
+    """Polarization and pointing losses (dB) for Advanced mode [7], [8]."""
+    return {
+        "pol": polarization_loss_db(p.pol_mode, p.pol_angle_deg, p.xpd_db),
+        "point_tx": pointing_loss_db(p.tx_point_err_deg, p.tx_bw3_deg),
+        "point_rx": pointing_loss_db(p.rx_point_err_deg, p.rx_bw3_deg),
+    }
 
 
 # --- Budget -------------------------------------------------------------------
@@ -190,7 +287,9 @@ class LinkBudget:
     """Result of budget(): everything the plot, info panel and tests need.
 
     Received power at the receiver input, Friis [2], [4] Ch. 14:
-        P_r(d) = P_t + G_t - L_t - L_misc - L_bf(f, d) + G_r - L_r
+        P_r(d) = P_t + G_t - L_t - L_point,t - L_misc - L_bf(f, d) - L_pol
+                 - L_point,r + G_r - L_r
+    (pointing and polarization terms Advanced only [7], [8])
                = pr_const_dbm - L_bf(f, d)
     Margin:  M(d) = P_r(d) - ref_dbm, where
         Simple:   ref = S (entered sensitivity)            -> M = P_r - S
@@ -208,6 +307,8 @@ class LinkBudget:
     t_in_k: float | None = None
     n_dbm: float | None = None
     hidden_loss_db: float = 0.0   # Advanced-only losses that Simple mode ignores
+    losses: dict = field(default_factory=dict)  # Advanced: pol, point_tx, point_rx (dB)
+    notes: list = field(default_factory=list)   # model-validity warnings
     sweep_nmi: tuple[float, float] = field(default=(math.nan, math.nan))
 
     def pr_dbm(self, d_nmi):
@@ -232,8 +333,10 @@ class LinkBudget:
             items.append(("- L_cable (total)", -p.cable_loss_total_db))
             items += [("- L_bf", -lbf), ("+ G_r", p.rx_gain_dbi)]
         else:
-            items += [("- L_t", -p.tx_loss_db), ("- L_misc", -p.misc_loss_db),
-                      ("- L_bf", -lbf), ("+ G_r", p.rx_gain_dbi), ("- L_r", -p.rx_loss_db)]
+            items += [("- L_t", -p.tx_loss_db), ("- L_point,t", -self.losses["point_tx"]),
+                      ("- L_misc", -p.misc_loss_db), ("- L_bf", -lbf),
+                      ("- L_pol", -self.losses["pol"]), ("- L_point,r", -self.losses["point_rx"]),
+                      ("+ G_r", p.rx_gain_dbi), ("- L_r", -p.rx_loss_db)]
         pr = float(self.pr_dbm(d_nmi))
         items.append(("= P_r (dBm)", pr))
         if self.mode == "simple":
@@ -256,10 +359,24 @@ def budget(p: LinkParams, mode: str) -> LinkBudget:
         ref = p.rx_sens_dbm
         dm = SIMPLE_DESIGN_MARGIN_DB
         t_in = n = None
-        hidden = p.misc_loss_db
+        losses, notes = {}, []
+        try:
+            hidden = p.misc_loss_db + sum(antenna_losses_db(p).values())
+        except ValueError:
+            hidden = p.misc_loss_db   # hidden fields with values Advanced would reject
     else:
         eirp = pt_dbm + p.tx_gain_dbi - p.tx_loss_db          # EIRP [2], [4] Ch. 14
-        pr_const = eirp - p.misc_loss_db + p.rx_gain_dbi - p.rx_loss_db
+        losses = antenna_losses_db(p)                         # [7], [8]
+        notes = [f"{end} pointing error is outside the main-lobe model "
+                 f"(> {POINTING_MODEL_LIMIT:.2f} x beamwidth) [ITU-R S.672]"
+                 for end, err, bw in (("Tx", p.tx_point_err_deg, p.tx_bw3_deg),
+                                      ("Rx", p.rx_point_err_deg, p.rx_bw3_deg))
+                 if err > POINTING_MODEL_LIMIT * bw]
+        if not math.isfinite(losses["pol"]):
+            raise ValueError("Polarization loss is infinite (ideal null). "
+                             "Enter a finite cross-pol discrimination (XPD).")
+        pr_const = (eirp - losses["point_tx"] - p.misc_loss_db - losses["pol"]
+                    - losses["point_rx"] + p.rx_gain_dbi - p.rx_loss_db)
         t_in = rx_input_noise_temp_k(p.t_ant_k, p.rx_loss_db, p.nf_db)
         n = noise_power_dbm(t_in, p.noise_bw_khz * 1e3)       # N = k T_in B [3], [4]
         ref = n + p.snr_req_db                                # S = N + SNR_req [4] Ch. 14
@@ -274,7 +391,7 @@ def budget(p: LinkParams, mode: str) -> LinkBudget:
     return LinkBudget(
         mode=mode, params=p, pt_dbm=pt_dbm, eirp_dbm=eirp, pr_const_dbm=pr_const,
         ref_dbm=ref, design_margin_db=dm, closure_nmi=dist(ref), dm_nmi=dist(ref + dm),
-        t_in_k=t_in, n_dbm=n, hidden_loss_db=hidden,
+        t_in_k=t_in, n_dbm=n, hidden_loss_db=hidden, losses=losses, notes=notes,
         # Closure with the reference raised / lowered by SWEEP_DB (worse / better radio)
         sweep_nmi=(dist(ref + SWEEP_DB), dist(ref - SWEEP_DB)),
     )

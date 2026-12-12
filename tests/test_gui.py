@@ -61,3 +61,38 @@ def test_info_panel_scrolls_to_last_budget_line(app):
     app.update()
     assert app.info.get("end-1c linestart", "end-1c").strip().startswith("= Margin")
     assert app.info.dlineinfo("end-1c linestart") is not None  # ... and the last line is reachable
+
+
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+def test_every_input_frame_is_inside_the_window(app, mode):
+    app.mode.set(mode)
+    app.on_mode()
+    app.update()
+    width = app.winfo_width()
+    frames = [c for c in _walk(app.inputs_frame) if c.winfo_class() == "TLabelframe"]
+    assert frames
+    for f in frames:
+        assert f.winfo_ismapped()
+        right = f.winfo_rootx() - app.winfo_rootx() + f.winfo_width()
+        assert right <= width, f.cget("text")
+
+
+def test_polarization_choice_changes_the_budget(app):
+    app.mode.set("advanced")
+    app.on_mode()
+    app.vars["pol_mode"].set(SNRvsDistance.lc.POL_MODES["lin_circ"])
+    app.on_plot()
+    assert app._budget.losses["pol"] == pytest.approx(3.0103, abs=1e-4)
+
+
+@pytest.mark.parametrize("ext", ["csv", "mplfig", "html", "png", "pdf"])
+def test_export_writes_each_format(app, tmp_path, monkeypatch, ext):
+    app.on_plot()
+    path = tmp_path / f"out.{ext}"
+    monkeypatch.setattr(SNRvsDistance.filedialog, "asksaveasfilename", lambda **k: str(path))
+    shown = []
+    monkeypatch.setattr(SNRvsDistance.messagebox, "showinfo", lambda *a: shown.append(a))
+    monkeypatch.setattr(SNRvsDistance.messagebox, "showerror",
+                        lambda *a: pytest.fail(f"export error: {a}"))
+    app.on_save()
+    assert path.stat().st_size > 0 and shown
