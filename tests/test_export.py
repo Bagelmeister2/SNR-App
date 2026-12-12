@@ -114,3 +114,53 @@ def test_read_interactive_rejects_other_pickles(tmp_path):
     path.write_bytes(pickle.dumps({"format": "other"}))
     with pytest.raises(ValueError):
         export.read_interactive(path)
+
+
+# --- Interactive HTML --------------------------------------------------------------
+def _html_data(path):
+    import json
+    import re
+    page = path.read_text(encoding="utf-8")
+    m = re.search(r"const D = (.*?);\n\(function", page, re.S)
+    return page, json.loads(m.group(1).replace("<\\/", "</"))
+
+
+@pytest.mark.parametrize("mode, view", [("simple", "margin"), ("advanced", "margin"),
+                                        ("advanced", "snr")])
+def test_html_curve_matches_budget(tmp_path, mode, view):
+    b = lc.budget(lc.LinkParams(), mode)
+    path = tmp_path / "plot.html"
+    export.write_html(path, b, view=view)
+    page, data = _html_data(path)
+    d = np.array(data["d"])
+    off = plotting.view_spec(b, view).offset_db
+    assert data["y"] == pytest.approx(b.margin_db(d) + off, abs=1e-3)
+    assert data["pr"] == pytest.approx(b.pr_dbm(d), abs=1e-3)
+    assert d[data["marker_index"]] == pytest.approx(50.0, rel=0.01)
+    assert page.lstrip().startswith("<!DOCTYPE html>") and "http" not in page.split("<script>")[1]
+
+
+def test_html_budget_at_every_distance_sums_to_pr(tmp_path):
+    b = lc.budget(lc.LinkParams(pol_mode="lin_circ"), "advanced")
+    path = tmp_path / "plot.html"
+    export.write_html(path, b, marker_nmi=20.0)
+    _, data = _html_data(path)
+    names, values = data["items"]["names"], np.array(data["items"]["values"])
+    i_pr = names.index("= P_r (dBm)")
+    for k in (0, data["marker_index"], len(data["d"]) - 1):
+        assert values[:i_pr, k].sum() == pytest.approx(values[i_pr, k], abs=0.02)
+        assert values[-1, k] == pytest.approx(float(b.margin_db(data["d"][k])), abs=0.01)
+
+
+def test_html_options_and_log_axis(tmp_path):
+    b = lc.budget(lc.LinkParams(), "simple")
+    path = tmp_path / "plot.html"
+    export.write_html(path, b, log_x=True, sweep=True)
+    _, data = _html_data(path)
+    assert data["log_x"] is True
+    d = np.array(data["d"])
+    assert d[1:] / d[:-1] == pytest.approx(np.full(len(d) - 1, d[1] / d[0]), rel=1e-4)
+    sweeps = [s for s in data["series"] if s["name"] == "sweep"]
+    assert len(sweeps) == 2
+    assert np.array(sweeps[0]["y"]) - np.array(data["y"]) == pytest.approx(
+        np.full(len(d), 3.0), abs=1e-3)

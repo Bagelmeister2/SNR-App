@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 16px; color: #222; background: #fff; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 12px; margin-bottom: 8px; }
+  .wrap { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .plot { flex: 1 1 640px; min-width: 480px; }
+  canvas { width: 100%; height: 460px; display: block; border: 1px solid #ddd; cursor: crosshair; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; margin-top: 6px; }
+  .legend span.sw { display: inline-block; width: 22px; height: 10px; margin-right: 5px; vertical-align: middle; }
+  .status { font-family: Consolas, Menlo, monospace; font-size: 12px; margin-top: 6px; min-height: 16px; }
+  .hint { color: #666; font-size: 12px; }
+  details { flex: 0 1 360px; }
+  pre { font-family: Consolas, Menlo, monospace; font-size: 12px; background: #f7f7f7; padding: 8px; margin: 6px 0; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<div class="sub" id="sub"></div>
+<div class="wrap">
+  <div class="plot">
+    <canvas id="c"></canvas>
+    <div class="status" id="status"></div>
+    <div class="hint">Hover for a readout. Click or drag on the plot to move the orange marker along the curve.
+      Mouse wheel zooms distance; drag with Shift to pan; double-click resets.</div>
+    <div class="legend" id="legend"></div>
+  </div>
+  <details open>
+    <summary>Link budget</summary>
+    <pre id="atmarker"></pre>
+    <pre id="summary"></pre>
+  </details>
+</div>
+<script>
+const D = __DATA__;
+(function () {
+  const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  const M = { l: 62, r: 16, t: 34, b: 46 };
+  const N = D.d.length;
+  let xlim = D.xlim.slice(), mk = D.marker_index;
+  const KM = 1.852;
+  document.getElementById("title").textContent = D.title;
+  document.getElementById("sub").textContent = D.subtitle;
+  document.getElementById("summary").textContent = D.summary;
+
+  const fx = D.log_x ? Math.log10 : (v => v);
+  const ifx = D.log_x ? (v => Math.pow(10, v)) : (v => v);
+  function W() { return cv.clientWidth; } function H() { return cv.clientHeight; }
+  function X(d) { const a = fx(xlim[0]), b = fx(xlim[1]); return M.l + (fx(d) - a) / (b - a) * (W() - M.l - M.r); }
+  function Xinv(px) { const a = fx(xlim[0]), b = fx(xlim[1]); return ifx(a + (px - M.l) / (W() - M.l - M.r) * (b - a)); }
+  function Y(v) { return M.t + (D.ylim[1] - v) / (D.ylim[1] - D.ylim[0]) * (H() - M.t - M.b); }
+
+  function niceTicks(lo, hi, n) {
+    const span = hi - lo, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => span / s <= n) || 10 * mag;
+    const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9 * step; v += step) out.push(+v.toPrecision(12));
+    return out;
+  }
+  function xTicks(lo, hi) {
+    if (!D.log_x) return niceTicks(lo, hi, 8);
+    const out = []; for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++)
+      [1, 2, 5].forEach(m => { const v = m * Math.pow(10, e); if (v >= lo && v <= hi) out.push(v); });
+    return out;
+  }
+  function fmt(v) { return Math.abs(v) >= 100 || v === Math.round(v) ? String(+v.toFixed(0)) : String(+v.toPrecision(3)); }
+  function idxAt(d) {   // nearest grid index at or below d, then interpolate
+    let lo = 0, hi = N - 1;
+    if (d <= D.d[0]) return 0; if (d >= D.d[N - 1]) return N - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (D.d[m] <= d) lo = m; else hi = m; }
+    return (d - D.d[lo]) < (D.d[hi] - d) ? lo : hi;
+  }
+  function interp(arr, d) {
+    if (d <= D.d[0]) return arr[0]; if (d >= D.d[N - 1]) return arr[N - 1];
+    let lo = 0, hi = N - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (D.d[m] <= d) lo = m; else hi = m; }
+    const t = (d - D.d[lo]) / (D.d[hi] - D.d[lo]); return arr[lo] + t * (arr[hi] - arr[lo]);
+  }
+
+  function draw() {
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = W() * dpr; cv.height = H() * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W(), H());
+    const x0 = M.l, x1 = W() - M.r, y0 = M.t, y1 = H() - M.b;
+    ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+    D.bands.forEach(b => { ctx.fillStyle = b.color; ctx.globalAlpha = 0.12;
+      const ya = Y(Math.min(b.y1, D.ylim[1])), yb = Y(Math.max(b.y0, D.ylim[0])); ctx.fillRect(x0, ya, x1 - x0, yb - ya); });
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "#ddd"; ctx.lineWidth = 1;
+    const xt = xTicks(xlim[0], xlim[1]), yt = niceTicks(D.ylim[0], D.ylim[1], 7);
+    xt.forEach(v => { ctx.beginPath(); ctx.moveTo(X(v), y0); ctx.lineTo(X(v), y1); ctx.stroke(); });
+    yt.forEach(v => { ctx.beginPath(); ctx.moveTo(x0, Y(v)); ctx.lineTo(x1, Y(v)); ctx.stroke(); });
+    D.vlines.forEach(l => { ctx.strokeStyle = l.color; ctx.lineWidth = 1.2; ctx.setLineDash(l.dash);
+      ctx.beginPath(); ctx.moveTo(X(l.x), y0); ctx.lineTo(X(l.x), y1); ctx.stroke(); });
+    D.series.forEach(s => { ctx.strokeStyle = s.color; ctx.lineWidth = s.width; ctx.setLineDash(s.dash); ctx.beginPath();
+      for (let i = 0; i < N; i++) { const px = X(D.d[i]), py = Y(s.y[i]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); });
+    ctx.setLineDash([]); ctx.restore();
+    ctx.strokeStyle = "#333"; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = "#333"; ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
+    xt.forEach(v => ctx.fillText(fmt(v), X(v), y1 + 14));
+    // km axis gets its own round-number ticks, placed at the matching nmi position
+    xTicks(xlim[0] * KM, xlim[1] * KM).forEach(k => ctx.fillText(fmt(k), X(k / KM), y0 - 6));
+    ctx.fillText(D.xlabel, (x0 + x1) / 2, y1 + 32); ctx.fillText("Distance (km)", (x0 + x1) / 2, y0 - 20);
+    ctx.textAlign = "right"; yt.forEach(v => ctx.fillText(fmt(v), x0 - 6, Y(v) + 4));
+    ctx.save(); ctx.translate(14, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+    ctx.fillText(D.ylabel, 0, 0); ctx.restore();
+    // marker and its value label
+    const d = D.d[mk], v = D.y[mk], px = X(d), py = Y(v);
+    if (px >= x0 - 1 && px <= x1 + 1) {
+      ctx.fillStyle = "#ff7f0e"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      const sign = D.value_name === "M" && v >= 0 ? "+" : "";
+      const lines = [`${D.value_name} ${sign}${v.toFixed(1)} dB`, `${d.toFixed(2)} nmi`];
+      ctx.font = "12px Consolas, Menlo, monospace";
+      const tw = Math.max(...lines.map(t => ctx.measureText(t).width)) + 12, th = 36;
+      let bx = px + 9, by = py - 9 - th;
+      if (bx + tw > x1) bx = px - 9 - tw; if (by < y0) by = py + 9;
+      ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.strokeStyle = "#ff7f0e";
+      ctx.fillRect(bx, by, tw, th); ctx.strokeRect(bx, by, tw, th);
+      ctx.fillStyle = "#222"; ctx.textAlign = "left";
+      ctx.fillText(lines[0], bx + 6, by + 15); ctx.fillText(lines[1], bx + 6, by + 30);
+    }
+    const rows = D.items.names.map((n, k) => {
+      const val = D.items.values[k][mk];
+      return (n.startsWith("=") ? "  " + "-".repeat(26) + "\n" : "") + ("  " + n).padEnd(20) + (val >= 0 ? "+" : "") + val.toFixed(1);
+    });
+    document.getElementById("atmarker").textContent = `BUDGET AT MARKER ${d.toFixed(2)} nmi\n` + rows.join("\n");
+  }
+
+  function legend() {
+    const el = document.getElementById("legend");
+    D.legend.forEach(e => { const s = document.createElement("span"); const sw = document.createElement("span");
+      sw.className = "sw";
+      sw.style.background = e.kind === "band" ? e.color : "transparent";
+      if (e.kind === "band") sw.style.opacity = 0.35;
+      else sw.style.borderTop = `${e.kind === "line" ? 2 : 1}px ${e.dashed ? "dashed" : "solid"} ${e.color}`;
+      s.appendChild(sw); s.appendChild(document.createTextNode(e.label)); el.appendChild(s); });
+  }
+
+  let dragging = false, panning = null;
+  function evX(e) { const r = cv.getBoundingClientRect(); return e.clientX - r.left; }
+  function inside(px) { return px >= M.l && px <= W() - M.r; }
+  function status(px) {
+    if (!inside(px)) { document.getElementById("status").textContent = ""; return; }
+    const d = Math.min(Math.max(Xinv(px), D.d[0]), D.d[N - 1]);
+    const pr = interp(D.pr, d);
+    let s = `d = ${d.toFixed(2)} nmi (${(d * KM).toFixed(2)} km)   Pr = ${pr.toFixed(1)} dBm   M = ${(pr - D.ref_dbm >= 0 ? "+" : "")}${(pr - D.ref_dbm).toFixed(1)} dB`;
+    if (D.n_dbm !== null) s += `   SNR = ${(pr - D.n_dbm).toFixed(1)} dB`;
+    document.getElementById("status").textContent = s;
+  }
+  cv.addEventListener("mousedown", e => { const px = evX(e); if (!inside(px)) return;
+    if (e.shiftKey) { panning = { px, xlim: xlim.slice() }; return; }
+    dragging = true; mk = idxAt(Xinv(px)); draw(); });
+  window.addEventListener("mouseup", () => { dragging = false; panning = null; });
+  cv.addEventListener("mousemove", e => { const px = evX(e); status(px);
+    if (panning) { const a = fx(panning.xlim[0]), b = fx(panning.xlim[1]);
+      const shift = (px - panning.px) / (W() - M.l - M.r) * (b - a);
+      xlim = [ifx(a - shift), ifx(b - shift)]; draw(); return; }
+    if (dragging) { mk = idxAt(Xinv(px)); draw(); } });
+  cv.addEventListener("wheel", e => { e.preventDefault(); const px = evX(e); if (!inside(px)) return;
+    const c = fx(Xinv(px)), k = e.deltaY < 0 ? 0.8 : 1.25, a = fx(xlim[0]), b = fx(xlim[1]);
+    xlim = [ifx(c - (c - a) * k), ifx(c + (b - c) * k)]; draw(); }, { passive: false });
+  cv.addEventListener("dblclick", () => { xlim = D.xlim.slice(); draw(); });
+  window.addEventListener("resize", draw);
+  legend(); draw();
+})();
+</script>
+</body>
+</html>

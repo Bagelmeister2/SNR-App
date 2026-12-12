@@ -85,7 +85,7 @@ def test_polarization_choice_changes_the_budget(app):
     assert app._budget.losses["pol"] == pytest.approx(3.0103, abs=1e-4)
 
 
-@pytest.mark.parametrize("ext", ["csv", "mplfig", "png", "pdf"])
+@pytest.mark.parametrize("ext", ["csv", "mplfig", "html", "png", "pdf"])
 def test_export_writes_each_format(app, tmp_path, monkeypatch, ext):
     app.on_plot()
     path = tmp_path / f"out.{ext}"

@@ -21,7 +21,8 @@ Features:
 - Advanced mode adds polarization mismatch loss (linear/circular pairs, angle ψ,
   finite cross-pol discrimination) and Tx/Rx antenna pointing loss.
 - Export… writes PNG, JPEG, PDF or SVG at 300 dpi (with the panel text beside the
-  plot), CSV data, or an interactive plot file (see "Exports").
+  plot), CSV data, an interactive HTML page or an interactive matplotlib file
+  (see "Exports").
 - Matplotlib toolbar under the plot for zoom, pan and home.
 
 Intended Use:
@@ -92,7 +93,8 @@ Choose the format in the Export… dialog's file-type list.
 |---|---|
 | PNG, JPEG, PDF, SVG | The plot at 300 dpi, with the info-panel text beside it. |
 | CSV | Sections separated by blank rows: inputs; results (EIRP, losses, N, closure and design-margin distances, notes); the line-item budget at the readout; then the plotted curve, one row per distance (`distance_nmi, distance_km, L_bf_dB, Pr_dBm, margin_dB`, plus `SNR_dB, Pr_minus_entered_S_dB` in Advanced mode). UTF-8 with BOM so Excel shows ψ and ± correctly; MATLAB reads it with `readcell`. |
-| Interactive (`.mplfig`) | The matplotlib figure itself, like a MATLAB `.fig`. Reopen with `py open_plot.py snr_plot.mplfig` for a window with zoom, pan and save, and the draggable readout. |
+| Interactive HTML (`.html`) | One self-contained page (no internet or extra software): the plot, hover readout, a marker you click or drag along the curve with the line-item budget beside it, mouse-wheel zoom, Shift-drag pan, double-click to reset. Opens in any browser; easy to email. |
+| Interactive matplotlib (`.mplfig`) | The matplotlib figure itself, like a MATLAB `.fig`. Reopen with `py open_plot.py snr_plot.mplfig` for a window with zoom, pan and save, and the draggable readout. |
 
 `.mplfig` files are Python pickles, which can run code when opened: only open
 files you or a trusted colleague made.

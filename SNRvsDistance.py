@@ -41,7 +41,8 @@ EXPORT_TYPES = [
     ("PDF", "*.pdf"),
     ("SVG", "*.svg"),
     ("CSV data (inputs, budget, curve)", "*.csv"),
-    ("Interactive plot (open_plot.py)", "*" + export.INTERACTIVE_EXT),
+    ("Interactive plot, browser (HTML)", "*.html"),
+    ("Interactive plot, matplotlib (open_plot.py)", "*" + export.INTERACTIVE_EXT),
 ]
 SIMPLE_LABELS = {
     "cable_total": "Cable loss, total (dB)",
@@ -302,6 +303,11 @@ class App(tk.Tk):
                 export.write_csv(path, self._budget, self._plot.d_nmi,
                                  self._plot.readout.x, self._view_used())
                 what = "CSV data"
+            elif ext in ("html", "htm"):
+                export.write_html(path, self._budget, view=self._view_used(),
+                                  log_x=self.log_x.get(), sweep=self.sweep.get(),
+                                  marker_nmi=self._plot.readout.x)
+                what = "Interactive HTML plot (opens in any browser)"
             elif "." + ext == export.INTERACTIVE_EXT:
                 export.write_interactive(path, self.fig, self._plot.d_nmi, self._plot.y_db,
                                          self._plot.spec, self._plot.readout.x)
