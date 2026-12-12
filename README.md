@@ -3,6 +3,12 @@ Plots the signal-to-noise ratio (SNR) and the link margin over receiver sensitiv
 as a function of distance, using the free-space path loss (FSPL) model and a
 thermal noise floor (kTB plus receiver noise figure).
 
+![SNR-App main window in Simple mode with default inputs](docs/images/snr-app-simple.png)
+
+**How to use it:** see the [user guide](docs/USER_GUIDE.md) for a tour of the
+window, every input, reading the plot and common tasks. The sections below are
+the quick overview and the reference (equations, inputs, worked example).
+
 Features:
 - Two modes in one window, sharing one set of values (see "Modes"):
   - **Simple**: seven datasheet inputs; plots the margin over receiver
