@@ -9,8 +9,9 @@ import tkinter.font as tkfont
 import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
+import export
 import linkcore as lc
 import plotting
 
@@ -30,6 +31,17 @@ ADVANCED_GROUPS = [
     ("Receiver", ["rx_gain_dbi", "rx_loss_db", "rx_sens_dbm"]),
     ("Noise", ["noise_bw_khz", "nf_db", "t_ant_k"]),
     ("Requirement", ["snr_req_db", "design_margin_db"]),
+    ("Polarization", ["pol_mode", "pol_angle_deg", "xpd_db"]),
+    ("Pointing", ["tx_point_err_deg", "tx_bw3_deg", "rx_point_err_deg", "rx_bw3_deg"]),
+]
+GROUPS_PER_ROW = 4   # input frames wrap onto a second row so all fit at 1100 px
+EXPORT_TYPES = [
+    ("PNG image", "*.png"),
+    ("JPEG image", "*.jpg *.jpeg"),
+    ("PDF", "*.pdf"),
+    ("SVG", "*.svg"),
+    ("CSV data (inputs, budget, curve)", "*.csv"),
+    ("Interactive plot (open_plot.py)", "*" + export.INTERACTIVE_EXT),
 ]
 SIMPLE_LABELS = {
     "cable_total": "Cable loss, total (dB)",
@@ -45,7 +57,7 @@ class App(tk.Tk):
 
         defaults = lc.LinkParams()
         # One shared state for both modes: switching modes never discards a value.
-        self.vars = {name: tk.StringVar(value=f"{getattr(defaults, name):g}")
+        self.vars = {name: tk.StringVar(value=self._fmt_default(defaults, name))
                      for name in lc.FIELD_LABELS}
         self.vars["cable_total"] = tk.StringVar(value=f"{defaults.cable_loss_total_db:g}")
         self.mode = tk.StringVar(value="simple")   # Simple on first run
@@ -59,6 +71,13 @@ class App(tk.Tk):
         self._budget = None   # linkcore.LinkBudget of the current plot
         self._build_ui()
         self._init_plot()
+
+    @staticmethod
+    def _fmt_default(defaults, name):
+        value = getattr(defaults, name)
+        if name in lc.CHOICE_FIELDS:
+            return lc.CHOICE_FIELDS[name][value]   # the combobox shows the label
+        return f"{value:g}"
 
     # --- UI ---------------------------------------------------------------
     def _build_ui(self):
@@ -76,7 +95,7 @@ class App(tk.Tk):
         ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=4)
         self.panel_btn = ttk.Button(bar, text="Hide info ▸", command=self.toggle_panel)
         self.panel_btn.pack(side=tk.RIGHT, padx=4)
-        ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Export…", command=self.on_save).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=4)
 
         # Plot options on their own row, so nothing is squeezed at the default width
@@ -121,9 +140,17 @@ class App(tk.Tk):
         self.info.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.info.configure(state=tk.DISABLED)
 
-        self.fig = plt.Figure(figsize=(9, 4.8), dpi=100)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=body)
-        self.canvas.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # Constrained layout re-fits title, labels and the legend below the axes on
+        # every draw, so nothing is clipped when the window is resized
+        self.fig = plt.Figure(figsize=(9, 4.8), dpi=100, layout="constrained")
+        plot_frame = ttk.Frame(body)
+        plot_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=plot_frame)
+        # Standard matplotlib zoom/pan toolbar; the readout ignores clicks while
+        # zoom or pan is active
+        self.toolbar = NavigationToolbar2Tk(self.canvas, plot_frame, pack_toolbar=False)
+        self.toolbar.pack(side=tk.BOTTOM, fill=tk.X)
+        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         self.bind("<Return>", lambda _e: self.on_plot())
         self._build_inputs()
 
@@ -153,14 +180,37 @@ class App(tk.Tk):
         else:
             self.view_frame.pack(side=tk.LEFT)
         groups = SIMPLE_GROUPS if simple else ADVANCED_GROUPS
-        for col, (title, names) in enumerate(groups):
-            box = ttk.LabelFrame(self.inputs_frame, text=title)
-            box.grid(row=0, column=col, padx=4, sticky="nw")
+        row_frame = None
+        for i, (title, names) in enumerate(groups):
+            if i % GROUPS_PER_ROW == 0:
+                row_frame = ttk.Frame(self.inputs_frame)
+                row_frame.pack(side=tk.TOP, fill=tk.X, pady=(0, 2))
+            box = ttk.LabelFrame(row_frame, text=title)
+            box.pack(side=tk.LEFT, padx=4, anchor="n")
+            if title == "Pointing":
+                self._build_pointing_table(box)
+                continue
             for row, name in enumerate(names):
                 label = (SIMPLE_LABELS.get(name) if simple else None) or lc.FIELD_LABELS[name]
-                ttk.Label(box, text=label).grid(row=row, column=0, padx=(6, 4), pady=2, sticky="w")
-                ttk.Entry(box, textvariable=self.vars[name], width=10).grid(
-                    row=row, column=1, padx=(0, 6), pady=2, sticky="w")
+                ttk.Label(box, text=label).grid(row=row, column=0, padx=(6, 4), pady=1, sticky="w")
+                if name in lc.CHOICE_FIELDS:
+                    widget = ttk.Combobox(box, textvariable=self.vars[name], state="readonly",
+                                          values=list(lc.CHOICE_FIELDS[name].values()), width=22)
+                    widget.bind("<<ComboboxSelected>>", lambda _e: self._replot())
+                else:
+                    widget = ttk.Entry(box, textvariable=self.vars[name], width=10)
+                widget.grid(row=row, column=1, padx=(0, 6), pady=1, sticky="w")
+
+    def _build_pointing_table(self, box):
+        """Compact Tx/Rx x (error, beamwidth) table for the pointing loss inputs."""
+        ttk.Label(box, text="Error (deg)").grid(row=0, column=1, padx=2)
+        ttk.Label(box, text="3 dB BW (deg)").grid(row=0, column=2, padx=(2, 6))
+        for row, end in enumerate(("tx", "rx"), start=1):
+            ttk.Label(box, text=end.capitalize()).grid(row=row, column=0, padx=(6, 4), sticky="w")
+            ttk.Entry(box, textvariable=self.vars[f"{end}_point_err_deg"], width=8).grid(
+                row=row, column=1, padx=2, pady=1)
+            ttk.Entry(box, textvariable=self.vars[f"{end}_bw3_deg"], width=8).grid(
+                row=row, column=2, padx=(2, 6), pady=1)
 
     def _sync_cable_loss(self, new_mode):
         """Carry the cable loss across a mode switch (see linkcore.split_cable_loss)."""
@@ -196,11 +246,16 @@ class App(tk.Tk):
         ax.set_xlabel("Distance (nmi)")
         ax.set_ylabel("dB")
         ax.grid(True, which="both")
-        self.fig.tight_layout()
         self.canvas.draw()
 
     def _parse(self, name):
         label = SIMPLE_LABELS.get(name) or lc.FIELD_LABELS[name]
+        if name in lc.CHOICE_FIELDS:
+            text = self.vars[name].get()
+            for key, shown in lc.CHOICE_FIELDS[name].items():
+                if text in (key, shown):
+                    return key
+            raise ValueError(f"Invalid choice for: {label}")
         try:
             value = float(self.vars[name].get())
         except ValueError:
@@ -233,41 +288,46 @@ class App(tk.Tk):
         return lc.LinkParams(**values)
 
     def on_save(self):
+        if self._plot is None:
+            messagebox.showerror("Export", "Plot first, then export.")
+            return
         path = filedialog.asksaveasfilename(
-            title="Save plot",
-            defaultextension=".png",
-            filetypes=[
-                ("PNG", "*.png"),
-                ("JPEG", "*.jpg;*.jpeg"),
-                ("PDF", "*.pdf"),
-                ("SVG", "*.svg"),
-            ],
-            initialfile="snr_plot.png",
-        )
+            title="Export plot or data", defaultextension=".png",
+            filetypes=EXPORT_TYPES, initialfile="snr_plot.png")
         if not path:
             return  # user canceled
-
+        ext = path.lower().rsplit(".", 1)[-1] if "." in path else ""
         try:
-            # Make sure layout is tidy before saving
-            self.fig.tight_layout()
-            # Put the info-panel text beside the plot so the saved image is self-contained
-            box = None
-            if self._plot is not None:
-                box = self._plot.ax.text(
-                    1.02, 1.0, plotting.summary_text(self._budget, self._plot.readout.x),
-                    transform=self._plot.ax.transAxes, va="top", ha="left",
-                    family="monospace", fontsize=7, clip_on=False,
-                    bbox=dict(boxstyle="round", fc="white", ec="0.7"))
-            try:
-                # Save at print resolution with a tight bounding box
-                self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
-            finally:
-                if box is not None:
-                    box.remove()
-                    self.canvas.draw_idle()
-            messagebox.showinfo("Saved", f"Image saved to:\n{path}")
+            if ext == "csv":
+                export.write_csv(path, self._budget, self._plot.d_nmi,
+                                 self._plot.readout.x, self._view_used())
+                what = "CSV data"
+            elif "." + ext == export.INTERACTIVE_EXT:
+                export.write_interactive(path, self.fig, self._plot.d_nmi, self._plot.y_db,
+                                         self._plot.spec, self._plot.readout.x)
+                what = "Interactive plot (open with: py open_plot.py <file>)"
+            else:
+                self._save_image(path)
+                what = "Image"
+            messagebox.showinfo("Exported", f"{what} saved to:\n{path}")
         except Exception as e:
-            messagebox.showerror("Save failed", str(e))
+            messagebox.showerror("Export failed", str(e))
+
+    def _view_used(self):
+        return "margin" if self.mode.get() == "simple" else self.view.get()
+
+    def _save_image(self, path):
+        """PNG/JPEG/PDF/SVG at SAVE_DPI with the info-panel text beside the plot."""
+        box = self._plot.ax.text(
+            1.02, 1.0, plotting.summary_text(self._budget, self._plot.readout.x),
+            transform=self._plot.ax.transAxes, va="top", ha="left",
+            family="monospace", fontsize=7, clip_on=False,
+            bbox=dict(boxstyle="round", fc="white", ec="0.7"))
+        try:
+            self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
+        finally:
+            box.remove()
+            self.canvas.draw_idle()
 
     # --- Plot -------------------------------------------------------------
     def on_plot(self, quiet=False, marker_nmi=None):
@@ -287,7 +347,8 @@ class App(tk.Tk):
         hidden = []
         if mode == "simple":
             if b.hidden_loss_db:
-                hidden.append(f"misc/fade loss {b.hidden_loss_db:g} dB not applied")
+                hidden.append(f"{b.hidden_loss_db:.2f} dB of Advanced losses (misc, polarization, "
+                              "pointing) not applied")
             hidden.append("noise model not used (margin is over the entered sensitivity)")
         self.banner.configure(text=("Simple mode: " + "; ".join(hidden)) if hidden else "")
 
@@ -296,8 +357,8 @@ class App(tk.Tk):
             self.fig, b, view=self.view.get(), log_x=self.log_x.get(), sweep=self.sweep.get(),
             marker_nmi=marker_nmi, on_move=self._on_marker, on_hover=self._on_hover)
         self._on_marker(self._plot.readout.x, self._plot.readout.y)
-        self.fig.tight_layout()
         self.canvas.draw()
+        self.toolbar.update()   # new plot: reset the toolbar's zoom history ("Home")
 
     def _on_marker(self, x_nmi, _y):
         self._set_info(plotting.summary_text(self._budget, x_nmi))

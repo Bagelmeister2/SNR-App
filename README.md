@@ -18,7 +18,11 @@ Features:
   noise terms, closure and design-margin distances (nmi and km).
 - Log distance axis, ±3 dB sweep of the reference level, hover readout in the
   status line, dual x axis (nmi bottom, km top).
-- Save Image (PNG, JPEG, PDF, SVG at 300 dpi) includes the panel text beside the plot.
+- Advanced mode adds polarization mismatch loss (linear/circular pairs, angle ψ,
+  finite cross-pol discrimination) and Tx/Rx antenna pointing loss.
+- Export… writes PNG, JPEG, PDF or SVG at 300 dpi (with the panel text beside the
+  plot), CSV data, or an interactive plot file (see "Exports").
+- Matplotlib toolbar under the plot for zoom, pan and home.
 
 Intended Use:
 This tool provides a quick way to visualize link budget margins over distance
@@ -48,11 +52,11 @@ other; Simple mode hides fields, it never resets them.
 
 | | Simple | Advanced |
 |---|---|---|
-| Inputs | P_t, G_t, f, user distance, cable loss (total), G_r, S | All 14 (see "Inputs explained") |
+| Inputs | P_t, G_t, f, user distance, cable loss (total), G_r, S | All 21 (see "Inputs explained") |
 | Margin plotted | M = P_r − S (eq. 9) | M = SNR − SNR_req (eq. 10), or SNR |
 | Noise model | Not used | eq. 4–7 |
 | Design margin | Fixed 20 dB | Input (default 20 dB) |
-| Misc/fade loss | Not applied (a banner says so if non-zero) | Applied |
+| Misc/fade, polarization, pointing loss | Not applied (a banner gives the total if non-zero) | Applied |
 
 **Cable loss across modes.** Simple mode has one total cable loss. When it changes,
 the Rx share is kept and the difference goes to the Tx side, because only the Rx
@@ -80,6 +84,19 @@ For what each input means, how it moves the result and typical values, see
 "Inputs explained". A step-by-step hand calculation with the default inputs is in
 "Worked example (app defaults)".
 
+## Exports
+
+Choose the format in the Export… dialog's file-type list.
+
+| Format | Contents |
+|---|---|
+| PNG, JPEG, PDF, SVG | The plot at 300 dpi, with the info-panel text beside it. |
+| CSV | Sections separated by blank rows: inputs; results (EIRP, losses, N, closure and design-margin distances, notes); the line-item budget at the readout; then the plotted curve, one row per distance (`distance_nmi, distance_km, L_bf_dB, Pr_dBm, margin_dB`, plus `SNR_dB, Pr_minus_entered_S_dB` in Advanced mode). UTF-8 with BOM so Excel shows ψ and ± correctly; MATLAB reads it with `readcell`. |
+| Interactive (`.mplfig`) | The matplotlib figure itself, like a MATLAB `.fig`. Reopen with `py open_plot.py snr_plot.mplfig` for a window with zoom, pan and save, and the draggable readout. |
+
+`.mplfig` files are Python pickles, which can run code when opened: only open
+files you or a trusted colleague made.
+
 ## Equations and sources
 
 All quantities in dB/dBm unless noted. Linear ratios are written L, F.
@@ -96,6 +113,11 @@ All quantities in dB/dBm unless noted. Linear ratios are written L, F.
 | 8 | Distance for a target P_r | d = 10^((EIRP − L_misc + G_r − L_rx − P_r,target − 32.45 − 20 log₁₀ f) / 20) km | eq. 2 and 3 solved for d |
 | 9 | Margin, Simple mode | M = P_r − S, with P_r = P_t + G_t − L_cable + G_r − L_bf | eq. 3 with L_misc = 0, L_t + L_rx = L_cable |
 | 10 | Margin, Advanced mode | M = SNR − SNR_req = P_r − (N + SNR_req) | eq. 6, 7 |
+| 11 | Polarization loss | L_pol = −10 log₁₀(PLF); PLF = cos²ψ (linear–linear), ½ (linear–circular), 1 (circular, same hand), 0 (opposite hand). With finite XPD: PLF = cos²ψ + sin²ψ · 10^(−XPD/10), and 10^(−XPD/10) for opposite hands | [14] Sec. 2.12.2; XPD floor is an approximation (see notes) |
+| 12 | Pointing loss (each end) | L_point = 12 (θ / θ₃dB)² dB, valid for θ ≤ 1.29 θ₃dB | [19] recommends 1 and Annex 1: G(ψ) = G_m − 3 (ψ/ψ_b)², ψ_b = θ₃dB / 2 |
+
+In Advanced mode eq. 3 becomes
+P_r = EIRP − L_point,t − L_misc − L_bf − L_pol − L_point,r + G_r − L_rx.
 
 Notes on the equations:
 - **FSPL constant.** For f in MHz and d in km the constant is
@@ -114,10 +136,23 @@ Notes on the equations:
 - **Noise bandwidth.** B is the receiver's equivalent noise bandwidth, not the
   occupied or 3 dB bandwidth. Use the receiver/modem datasheet value.
 
+- **Polarization (eq. 11).** Ideal antennas give a perfect null for crossed
+  polarizations, which no real link has. The app adds the antenna's cross-polar
+  response in power, XPD dB below the co-polar response, so cross-pol loss is
+  capped at XPD. This is an approximation (it ignores the phase between the co-
+  and cross-polar components); use the measured XPD of your antennas, or 20 dB
+  if unknown *(practice)*. Defaults: linear–linear, ψ = 0 → 0 dB.
+- **Pointing (eq. 12).** The ITU-R S.672 main-lobe pattern is parabolic in dB
+  [19]; with ψ_b = θ₃dB/2 it is 12(θ/θ₃dB)², which gives 3 dB at half the 3 dB
+  beamwidth, as it must. It holds in the main lobe up to a·ψ_b with a = 2.58 for
+  −20 dB side lobes, i.e. θ ≤ 1.29 θ₃dB; beyond that the info panel shows a
+  warning. Defaults: 0° error, 60° beamwidth → 0 dB. The antenna gains stay the
+  boresight values; pointing loss is the reduction from boresight.
+
 Assumptions and limits:
 - Free space only: no ground reflection (two-ray), terrain, atmospheric gas
-  absorption (ITU-R P.676), rain (ITU-R P.838) or polarization mismatch. Lump any
-  of these into "Misc/fade loss".
+  absorption (ITU-R P.676) or rain (ITU-R P.838). Lump any of these into
+  "Misc/fade loss". Polarization and pointing have their own inputs in Advanced mode.
 - Far field, matched antennas, line-of-sight path. FSPL is not valid inside
   the far-field distance 2D²/λ.
 - Rx cable at T₀ = 290 K physical temperature; Rx cable loss must be ≥ 0 dB.
@@ -165,7 +200,7 @@ setup would be about 4 dB worse in every number below (range ×0.63).
 | Input | Units | Enters | Effect on result | Typical values |
 |---|---|---|---|---|
 | **Frequency** f | MHz | eq. 2 (+20 log₁₀ f) | With fixed antenna gains, doubling f costs 6.02 dB (range ×0.5). Does **not** affect noise in this model. With fixed antenna *size* (dishes), gain rises 20 log₁₀ f at each end, so higher f can win overall [2], [14]. | 902–928 MHz ISM (default 915) [9]; 1090 MHz ATC/ADS-B replies [13]; 1575.42 MHz GPS L1 [11]; ~12 GHz Ku-band satellite downlink *(practice)*. |
-| **Misc/fade loss** L_misc | dB | eq. 3 | dB for dB loss of SNR, at every distance. Use it for everything the free-space model leaves out. | 0 dB for clear line of sight. Polarization mismatch: 3 dB for linear-to-circular, large for cross-polarized linear [14]. Rain at Ku band: per [18]. Multipath (Rayleigh) fading, see derivation below: ≈10 dB for 90 %, **20 dB for 99 %**, 30 dB for 99.9 % availability [15]. |
+| **Misc/fade loss** L_misc | dB | eq. 3 | dB for dB loss of SNR, at every distance. Use it for everything the free-space model leaves out. | 0 dB for clear line of sight. Polarization and pointing have their own inputs in Advanced mode (eq. 11, 12); do not count them here too. Rain at Ku band: per [18]. Multipath (Rayleigh) fading, see derivation below: ≈10 dB for 90 %, **20 dB for 99 %**, 30 dB for 99.9 % availability [15]. |
 
 **Rayleigh fade depth (derivation).** In a Rayleigh channel the received power p is
 exponentially distributed about its mean p̄ [15]: P(p < x p̄) = 1 − e^(−x).
@@ -196,6 +231,16 @@ Noise what-ifs (rest of the defaults unchanged, ΔN relative to the default 1155
 Lowering T_A from 290 K to 50 K gains only 0.78 dB with a 6 dB NF receiver, but
 9.65 dB with a 1 dB NF LNA at the antenna (L_rx = 0). The receiver noise has to
 be small before a cold sky is worth anything.
+
+### Antenna losses (Advanced mode)
+
+| Input | Units | Enters | Effect on result | Typical values |
+|---|---|---|---|---|
+| **Polarization pair** | choice | eq. 11 | Linear–circular costs 3.01 dB; circular of opposite hand costs XPD dB. | Most terrestrial links are linear–linear; GPS and many satellite links are RHCP [11]. |
+| **Pol. angle ψ** | deg | eq. 11 (linear–linear only) | 0° → 0 dB, 45° → 3.01 dB, 60° → 6.02 dB, 90° → XPD. | A handheld whip tilted 30–60° from vertical *(practice)*. |
+| **Cross-pol discrim. XPD** | dB, ≥ 0 | eq. 11 | Caps the loss for crossed polarizations. | 15–30 dB for typical antennas, 30+ dB for good feeds *(practice)*; default 20 dB. |
+| **Tx / Rx pointing error θ** | deg, ≥ 0 | eq. 12 | 12(θ/θ₃dB)²: half the beamwidth costs 3 dB. Matters only for directional antennas. | Use the expected error (mount, wind, tracking). |
+| **Tx / Rx 3 dB beamwidth θ₃dB** | deg, > 0 | eq. 12 | Narrower beams make the same error cost more. | Half-wave dipole: 78° in the E-plane [14]; 10 dBi Yagi ≈ 50–60° *(practice)*; dish θ₃dB ≈ 70 λ/D degrees [14]. |
 
 ### Requirements and margins (these do not change the SNR curve)
 
@@ -364,6 +409,11 @@ References:
 18. ITU-R Recommendations P.838 (*Specific attenuation model for rain*) and P.618
     (*Propagation data and prediction methods for Earth-space systems*).
     https://www.itu.int/rec/R-REC-P.838 , https://www.itu.int/rec/R-REC-P.618
+19. ITU-R Recommendation S.672-4 (09/1997), *Satellite antenna radiation pattern
+    for use as a design objective in the fixed-satellite service employing
+    geostationary satellites*, recommends 1 and Annex 1 (main lobe
+    G(ψ) = G_m − 3(ψ/ψ_b)², ψ_b = half the 3 dB beamwidth, valid to 2.58 ψ_b for
+    −20 dB side lobes). https://www.itu.int/rec/R-REC-S.672
 
 Plot range:
 - The x axis scales with the user distance (user + 10 nmi, or 2x the
