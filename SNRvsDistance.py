@@ -193,14 +193,28 @@ class App(tk.Tk):
             raise ValueError(f"Value must be finite for: {label}")
         return value
 
+    def _parse_or_default(self, name):
+        """Parse a field the current mode hides; fall back to its default if it holds
+        unfinished text, so a hidden field can never block the visible mode."""
+        try:
+            return self._parse(name)
+        except ValueError:
+            return getattr(lc.LinkParams(), name)
+
     def read_params(self, mode):
         """Build LinkParams from the fields. In Simple mode the combined cable loss
-        is split onto the Tx/Rx pair first, so both modes share one state."""
-        if mode == "simple":
-            tx, rx = lc.split_cable_loss(self._parse("cable_total"), self._parse("rx_loss_db"))
-            self.vars["tx_loss_db"].set(f"{tx:g}")
-            self.vars["rx_loss_db"].set(f"{rx:g}")
-        return lc.LinkParams(**{name: self._parse(name) for name in lc.FIELD_LABELS})
+        is split onto the Tx/Rx pair first, so both modes share one state, and only
+        the fields Simple mode shows must parse."""
+        if mode == "advanced":
+            return lc.LinkParams(**{name: self._parse(name) for name in lc.FIELD_LABELS})
+        shown = {n for _, names in SIMPLE_GROUPS for n in names}
+        values = {name: (self._parse(name) if name in shown else self._parse_or_default(name))
+                  for name in lc.FIELD_LABELS}
+        tx, rx = lc.split_cable_loss(self._parse("cable_total"), values["rx_loss_db"])
+        self.vars["tx_loss_db"].set(f"{tx:g}")
+        self.vars["rx_loss_db"].set(f"{rx:g}")
+        values.update(tx_loss_db=tx, rx_loss_db=rx)
+        return lc.LinkParams(**values)
 
     def on_save(self):
         path = filedialog.asksaveasfilename(
