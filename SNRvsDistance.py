@@ -5,75 +5,15 @@ All equations live in linkcore.py, with their sources; this file is the UI only.
 import math
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-import numpy as np
 import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 import linkcore as lc
-from linkcore import KM_PER_NMI
+import plotting
 
 SAVE_DPI = 300              # 10 x 4.8 in figure -> 3000 x 1440 px
-
-
-class DraggablePoint:
-    """A point constrained to the SNR curve, draggable by mouse."""
-    def __init__(self, ax, x_arr, y_arr, x0, label="Draggable point"):
-        self.ax = ax
-        self.canvas = ax.figure.canvas
-        self.x_arr = np.asarray(x_arr)
-        self.y_arr = np.asarray(y_arr)
-        self.dragging = False
-
-        y0 = float(np.interp(x0, self.x_arr, self.y_arr))
-        (self.artist,) = ax.plot([x0], [y0], marker="^", markersize=8, linestyle="None",
-                                color="C5", label=label)
-        self.ann = ax.annotate(
-            f"{y0:.1f} dB @ {x0:.2f} nmi",
-            xy=(x0, y0),
-            xytext=(10, -24),  # below the curve so it does not cover the user-distance label
-            textcoords="offset points",
-            arrowprops=dict(arrowstyle="->", lw=1),
-        )
-
-        self.cids = [
-            self.canvas.mpl_connect("button_press_event", self.on_press),
-            self.canvas.mpl_connect("motion_notify_event", self.on_motion),
-            self.canvas.mpl_connect("button_release_event", self.on_release),
-        ]
-
-    def disconnect(self):
-        for cid in self.cids:
-            self.canvas.mpl_disconnect(cid)
-
-    def _near_point(self, event, pixel_thresh=10):
-        if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
-            return False
-        x, y = self.artist.get_data()
-        px, py = self.ax.transData.transform((x[0], y[0]))
-        return math.hypot(event.x - px, event.y - py) <= pixel_thresh
-
-    def on_press(self, event):
-        if self._near_point(event):
-            self.dragging = True
-
-    def on_motion(self, event):
-        if not self.dragging:
-            return
-        if event.inaxes != self.ax or event.xdata is None:
-            return
-        # Constrain to curve domain and snap to curve using interpolation
-        x_min, x_max = float(self.x_arr[0]), float(self.x_arr[-1])
-        x_new = float(np.clip(event.xdata, x_min, x_max))
-        y_new = float(np.interp(x_new, self.x_arr, self.y_arr))
-        self.artist.set_data([x_new], [y_new])
-        self.ann.xy = (x_new, y_new)
-        self.ann.set_text(f"{y_new:.1f} dB @ {x_new:.2f} nmi")
-        self.canvas.draw_idle()
-
-    def on_release(self, event):
-        self.dragging = False
 
 
 # Input groups per mode: (frame title, [field names]). "cable_total" is Simple
@@ -109,8 +49,13 @@ class App(tk.Tk):
         self.vars["cable_total"] = tk.StringVar(value=f"{defaults.cable_loss_total_db:g}")
         self.mode = tk.StringVar(value="simple")   # Simple on first run
         self._shown_mode = "simple"
+        self.view = tk.StringVar(value="margin")    # Advanced y axis: margin or SNR
+        self.log_x = tk.BooleanVar(value=False)
+        self.sweep = tk.BooleanVar(value=False)
+        self.panel_open = True
 
-        self._draggable = None  # will hold DraggablePoint
+        self._plot = None     # plotting.PlotState of the current plot
+        self._budget = None   # linkcore.LinkBudget of the current plot
         self._build_ui()
         self._init_plot()
 
@@ -122,26 +67,75 @@ class App(tk.Tk):
         for value, text in (("simple", "Simple"), ("advanced", "Advanced")):
             ttk.Radiobutton(bar, text=text, value=value, variable=self.mode,
                             command=self.on_mode).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=6)
-        ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=6)
-        ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=6)
+        ttk.Separator(bar, orient="vertical").pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        ttk.Checkbutton(bar, text="Log distance", variable=self.log_x,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(bar, text=f"±{lc.SWEEP_DB:g} dB sweep", variable=self.sweep,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        # Advanced-only y-axis choice; packed/unpacked by _build_inputs
+        self.view_frame = ttk.Frame(bar)
+        ttk.Label(self.view_frame, text="Y axis:").pack(side=tk.LEFT, padx=(8, 2))
+        for value, text in (("margin", "Margin (SNR − SNR_req)"), ("snr", "SNR")):
+            ttk.Radiobutton(self.view_frame, text=text, value=value, variable=self.view,
+                            command=self._replot).pack(side=tk.LEFT, padx=3)
+
+        ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=4)
+        self.panel_btn = ttk.Button(bar, text="Hide info ▸", command=self.toggle_panel)
+        self.panel_btn.pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=4)
 
         self.inputs_frame = ttk.Frame(self)
         self.inputs_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
-        self._build_inputs()
 
         self.banner = ttk.Label(self, text="", foreground="#9a5b00")
         self.banner.pack(side=tk.TOP, fill=tk.X, padx=14)
 
-        self.fig = plt.Figure(figsize=(10, 4.8), dpi=100)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self)
-        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=8)
+        self.status = ttk.Label(self, text=plotting.hover_text(None, None), anchor="w",
+                                font=("TkFixedFont", 9))
+        self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=(0, 6))
+
+        body = ttk.Frame(self)
+        body.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=4)
+        # Collapsible info panel on the right; packed before the canvas so the
+        # canvas takes the remaining width and grows when the panel is hidden.
+        self.panel = ttk.Frame(body)
+        self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+        ttk.Label(self.panel, text="Link budget", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        self.info = tk.Text(self.panel, width=40, wrap=tk.NONE, font=("TkFixedFont", 9),
+                            relief=tk.FLAT, borderwidth=0)
+        self.info.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self.info.configure(state=tk.DISABLED)
+
+        self.fig = plt.Figure(figsize=(9, 4.8), dpi=100)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=body)
+        self.canvas.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.bind("<Return>", lambda _e: self.on_plot())
+        self._build_inputs()
+
+    def toggle_panel(self):
+        if self.panel_open:
+            self.panel.pack_forget()
+            self.panel_btn.configure(text="Show info ◂")
+        else:
+            self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+            self.panel_btn.configure(text="Hide info ▸")
+        self.panel_open = not self.panel_open
+
+    def _set_info(self, text):
+        self.info.configure(state=tk.NORMAL)
+        self.info.delete("1.0", tk.END)
+        self.info.insert("1.0", text)
+        self.info.configure(state=tk.DISABLED)
 
     def _build_inputs(self):
         for child in self.inputs_frame.winfo_children():
             child.destroy()
         simple = self.mode.get() == "simple"
+        if simple:
+            self.view_frame.pack_forget()
+        else:
+            self.view_frame.pack(side=tk.LEFT)
         groups = SIMPLE_GROUPS if simple else ADVANCED_GROUPS
         for col, (title, names) in enumerate(groups):
             box = ttk.LabelFrame(self.inputs_frame, text=title)
@@ -173,7 +167,12 @@ class App(tk.Tk):
         self._sync_cable_loss(new_mode)
         self._shown_mode = new_mode
         self._build_inputs()
-        self.on_plot(quiet=True)
+        self._replot()
+
+    def _replot(self):
+        """Redraw after a toggle; keeps the readout where the user left it."""
+        marker = self._plot.readout.x if self._plot is not None else None
+        self.on_plot(quiet=True, marker_nmi=marker)
 
     def _init_plot(self):
         ax = self.fig.add_subplot(111)
@@ -221,19 +220,27 @@ class App(tk.Tk):
         try:
             # Make sure layout is tidy before saving
             self.fig.tight_layout()
-            # Save at print resolution with a tight bounding box
-            self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
+            # Put the info-panel text beside the plot so the saved image is self-contained
+            box = None
+            if self._plot is not None:
+                box = self._plot.ax.text(
+                    1.02, 1.0, plotting.summary_text(self._budget, self._plot.readout.x),
+                    transform=self._plot.ax.transAxes, va="top", ha="left",
+                    family="monospace", fontsize=7, clip_on=False,
+                    bbox=dict(boxstyle="round", fc="white", ec="0.7"))
+            try:
+                # Save at print resolution with a tight bounding box
+                self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
+            finally:
+                if box is not None:
+                    box.remove()
+                    self.canvas.draw_idle()
             messagebox.showinfo("Saved", f"Image saved to:\n{path}")
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
 
     # --- Plot -------------------------------------------------------------
-    def on_plot(self, quiet=False):
-        # Clean up old draggable callbacks if present
-        if self._draggable is not None:
-            self._draggable.disconnect()
-            self._draggable = None
-
+    def on_plot(self, quiet=False, marker_nmi=None):
         mode = self.mode.get()
         try:
             p = self.read_params(mode)
@@ -243,6 +250,10 @@ class App(tk.Tk):
                 messagebox.showerror("Input error", str(e))
             return
 
+        if self._plot is not None:
+            self._plot.disconnect()
+            self._plot = None
+
         hidden = []
         if mode == "simple":
             if b.hidden_loss_db:
@@ -250,89 +261,19 @@ class App(tk.Tk):
             hidden.append("noise model not used (margin is over the entered sensitivity)")
         self.banner.configure(text=("Simple mode: " + "; ".join(hidden)) if hidden else "")
 
-        user_nmi = p.user_dist_nmi
-        xmin_nmi, xmax_nmi = lc.plot_range_nmi(user_nmi, b.dm_nmi)
-        d_nmi = lc.distance_grid(xmin_nmi, xmax_nmi)
-        dm_in_range = xmin_nmi <= b.dm_nmi <= xmax_nmi
-        dm = b.design_margin_db
-
-        self.fig.clf()
-        ax = self.fig.add_subplot(111)
-
-        if mode == "simple":
-            # Margin over the entered sensitivity, M = P_r - S
-            y = b.margin_db(d_nmi)
-            y_req, y_target = 0.0, dm
-            ax.plot(d_nmi, y, label="Margin M = Pr − S")
-            ax.fill_between(d_nmi, y, 0.0, where=(y >= 0.0), alpha=0.15, label="M ≥ 0 (link closes)")
-            ylabel, readout = "Margin over sensitivity (dB)", "M"
-        else:
-            # SNR = P_r - N, with the margin over the entered sensitivity for comparison
-            y = b.snr_db(d_nmi)
-            y_req, y_target = p.snr_req_db, p.snr_req_db + dm
-            ax.plot(d_nmi, y, label="SNR = Pr − N")
-            ax.plot(d_nmi, b.pr_dbm(d_nmi) - p.rx_sens_dbm, linestyle="--",
-                    label="Margin over sensitivity = Pr − S")
-            ax.fill_between(d_nmi, y, y_req, where=(y >= y_req), alpha=0.15,
-                            label=f"SNR ≥ required ({y_req:.1f} dB)")
-            ylabel, readout = "dB", "SNR"
-
-        # Guides
-        ax.axhline(0, color="0.4", linestyle="--", linewidth=0.8)
-        ax.axhline(y_req, color="C3", linestyle="--", linewidth=0.8)
-        ax.axhline(y_target, color="C2", linestyle="--", linewidth=0.8)
-
-        if dm_in_range:
-            what = "M" if mode == "simple" else "SNR = req +"
-            ax.axvline(b.dm_nmi, color="C2", linestyle=":", linewidth=1.2,
-                       label=f"{what} {dm:.1f} dB @ {b.dm_nmi:.2f} nmi")
-            ax.plot([b.dm_nmi], [y_target], marker="o", color="C2")
-
-        y_user = float(np.interp(user_nmi, d_nmi, y))
-        ax.axvline(user_nmi, color="C4", linestyle="-.", linewidth=1.2,
-                   label=f"User dist. @ {user_nmi:.2f} nmi")
-        ax.plot([user_nmi], [y_user], marker="s", color="C4")
-        ax.annotate(f"{readout} {y_user:.1f} dB @ {user_nmi:.2f} nmi",
-                    xy=(user_nmi, y_user), xytext=(8, 12), textcoords="offset points",
-                    arrowprops=dict(arrowstyle="->", lw=1))
-
-        self._draggable = DraggablePoint(ax, d_nmi, y, x0=user_nmi, label=f"Draggable point ({readout})")
-
-        title = ("Link Margin over Distance — Free-Space Path Loss" if mode == "simple"
-                 else "SNR and Link Margin over Distance — Free-Space Path Loss")
-        ax.set_title(title)
-        ax.set_xlabel("Distance (nmi)")
-        ax.set_ylabel(ylabel)
-        ax.grid(True, which="both")
-        ax2 = ax.secondary_xaxis('top', functions=(lambda x: x * KM_PER_NMI, lambda x: x / KM_PER_NMI))
-        ax2.set_xlabel("Distance (km)")
-
-        dm_note = "" if dm_in_range else " (off plot)"
-        if mode == "simple":
-            textbox = (f"Pt = {b.pt_dbm:.1f} dBm   f = {p.freq_mhz:.3f} MHz\n"
-                       f"G_t / G_r: {p.tx_gain_dbi:+.1f} / {p.rx_gain_dbi:+.1f} dBi\n"
-                       f"Cable loss (total): {-p.cable_loss_total_db:+.1f} dB\n"
-                       f"S (datasheet) = {p.rx_sens_dbm:.1f} dBm\n"
-                       f"Closes (M = 0) @ {b.closure_nmi:.2f} nmi\n"
-                       f"M = {dm:g} dB @ {b.dm_nmi:.2f} nmi{dm_note}\n"
-                       f"At user dist.: M = {y_user:+.1f} dB")
-        else:
-            textbox = (f"EIRP: {b.eirp_dbm:.1f} dBm   f = {p.freq_mhz:.3f} MHz\n"
-                       f"Tx G/L: {p.tx_gain_dbi:+.1f} / {0.0 - p.tx_loss_db:+.1f} dB\n"
-                       f"Rx G/L: {p.rx_gain_dbi:+.1f} / {0.0 - p.rx_loss_db:+.1f} dB\n"
-                       f"Misc/fade loss: {0.0 - p.misc_loss_db:+.1f} dB\n"
-                       f"B = {p.noise_bw_khz:g} kHz  NF = {p.nf_db:.1f} dB  T_A = {p.t_ant_k:g} K\n"
-                       f"T_in = {b.t_in_k:.0f} K  N = {b.n_dbm:.1f} dBm\n"
-                       f"S (N+SNR_req) = {b.ref_dbm:.1f} dBm (entered {p.rx_sens_dbm:.1f})\n"
-                       f"SNR = req @ {b.closure_nmi:.2f} nmi\n"
-                       f"SNR = req+{dm:g} dB @ {b.dm_nmi:.2f} nmi{dm_note}")
-        if mode == "simple" and b.closure_nmi > 100.0:
-            textbox += "\nFree space only: no horizon check"
-        ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0,
-                  title=textbox, title_fontproperties={"family": "monospace", "size": 8},
-                  alignment="left", framealpha=0.8, fontsize=8)
+        self._budget = b
+        self._plot = plotting.draw_link_plot(
+            self.fig, b, view=self.view.get(), log_x=self.log_x.get(), sweep=self.sweep.get(),
+            marker_nmi=marker_nmi, on_move=self._on_marker, on_hover=self._on_hover)
+        self._on_marker(self._plot.readout.x, self._plot.readout.y)
         self.fig.tight_layout()
         self.canvas.draw()
+
+    def _on_marker(self, x_nmi, _y):
+        self._set_info(plotting.summary_text(self._budget, x_nmi))
+
+    def _on_hover(self, x_nmi, _y):
+        self.status.configure(text=plotting.hover_text(self._budget, x_nmi))
 
 
 if __name__ == "__main__":
