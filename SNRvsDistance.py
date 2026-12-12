@@ -1,21 +1,6 @@
-"""SNR and link margin over distance for a free-space RF link.
+"""SNR and link margin over distance for a free-space RF link (Tk GUI).
 
-Equations and sources (see README.md, "Equations and sources"):
-
-[1] ITU-R P.525-5 (11/2024), "Calculation of free-space attenuation",
-    Sec. 2.3 eq. (6): L_bf = 32.4 + 20 log10 f(MHz) + 20 log10 d(km) dB.
-    https://www.itu.int/rec/R-REC-P.525
-[2] H. T. Friis, "A Note on a Simple Transmission Formula," Proc. IRE,
-    vol. 34, no. 5, pp. 254-256, May 1946, doi:10.1109/JRPROC.1946.234568.
-[3] H. T. Friis, "Noise Figures of Radio Receivers," Proc. IRE, vol. 32,
-    no. 7, pp. 419-422, Jul. 1944, doi:10.1109/JRPROC.1944.232049.
-[4] D. M. Pozar, Microwave Engineering, 4th ed., Wiley, 2012, Ch. 10
-    (noise temperature, noise figure, lossy line, cascades) and Ch. 14
-    (Friis formula, link budget, system noise temperature).
-[5] BIPM, The International System of Units (SI Brochure), 9th ed., 2019:
-    k = 1.380649e-23 J/K exactly. https://physics.nist.gov/cgi-bin/cuu/Value?k
-[6] ITU-R P.372-18 (09/2026), "Radio noise" (external/antenna noise
-    temperature). https://www.itu.int/rec/R-REC-P.372
+All equations live in linkcore.py, with their sources; this file is the UI only.
 """
 import math
 import tkinter as tk
@@ -26,63 +11,10 @@ matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
-KM_PER_NMI = 1.852          # exact, international nautical mile
+import linkcore as lc
+from linkcore import KM_PER_NMI
+
 SAVE_DPI = 300              # 10 x 4.8 in figure -> 3000 x 1440 px
-DM_MAX_FACTOR = 10.0        # show the design-margin point only if within 10x the user distance
-
-# --- Physical constants -----------------------------------------------------
-K_BOLTZMANN = 1.380649e-23  # J/K, exact by definition [5]
-T0_K = 290.0                # K, standard reference temperature for noise figure [3], [4]
-C_M_PER_S = 299_792_458.0   # m/s, exact by definition [5]
-
-# FSPL constant for f in MHz and d in km: 20*log10(4*pi*1e6*1e3 / c) = 32.4478 dB.
-# Derived from the Friis free-space loss (4*pi*d/lambda)^2 [2]; ITU-R P.525
-# eq. (6) rounds it to 32.4 [1]. The unrounded value is used here.
-FSPL_CONST_DB = 20.0 * math.log10(4.0 * math.pi * 1e6 * 1e3 / C_M_PER_S)
-
-
-def w_to_dbm(watts: float) -> float:
-    if watts <= 0:
-        raise ValueError("Transmit power (W) must be > 0.")
-    return 10 * math.log10(watts * 1000.0)
-
-
-def fspl_db(f_mhz, d_km):
-    """Free-space basic transmission loss (dB) between isotropic antennas [1] eq. (6), [2]."""
-    return FSPL_CONST_DB + 20.0 * np.log10(f_mhz) + 20.0 * np.log10(d_km)
-
-
-def rx_input_noise_temp_k(t_ant_k: float, rx_loss_db: float, nf_db: float) -> float:
-    """System noise temperature (K) referred to the receiver input.
-
-    Chain: antenna (T_A) -> Rx cable (loss L, physical temperature T0) -> receiver (F).
-      - A matched lossy line at physical temperature T has gain 1/L and
-        equivalent input noise temperature T_e = (L - 1) T            [4] Ch. 10
-      - Receiver equivalent input noise temperature T_e = (F - 1) T0  [3], [4] Ch. 10
-    Referring the antenna and line noise through the line (x 1/L) to the receiver input:
-      T_in = T_A / L + T0 (1 - 1/L) + T0 (F - 1)
-    With T_A = T0 this reduces to F*T0: the cable then lowers only the signal, not the
-    noise at the receiver input.
-    """
-    L = 10.0 ** (rx_loss_db / 10.0)
-    F = 10.0 ** (nf_db / 10.0)
-    return t_ant_k / L + T0_K * (1.0 - 1.0 / L) + T0_K * (F - 1.0)
-
-
-def noise_power_dbm(t_sys_k: float, bw_hz: float) -> float:
-    """Thermal noise power N = k T B (dBm) [3], [4]. At T = 290 K, kT = -173.98 dBm/Hz."""
-    return 10.0 * math.log10(K_BOLTZMANN * t_sys_k * bw_hz * 1e3)
-
-
-def distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain_db, rx_loss_db, misc_loss_db, pr_target_dbm):
-    """Closed-form distance (nmi) at which received power equals pr_target_dbm.
-
-    Solves Pr = EIRP - L_misc - L_bf(f, d) + G_r - L_rx for d, with L_bf from [1] eq. (6).
-    """
-    rhs = (eirp_dbm - misc_loss_db + rx_gain_db - rx_loss_db - pr_target_dbm
-           - FSPL_CONST_DB - 20.0 * math.log10(f_mhz))
-    d_km = 10.0 ** (rhs / 20.0)
-    return d_km / KM_PER_NMI
 
 
 class DraggablePoint:
@@ -149,22 +81,9 @@ class App(tk.Tk):
         self.title("SNR over Distance (FSPL)")
         self.geometry("1100x720")
 
-        self.inputs = {
-            "Transmit power (W)": tk.StringVar(value="1.0"),
-            "Tx antenna gain (dBi)": tk.StringVar(value="10"),
-            "Tx cable loss (dB)": tk.StringVar(value="1"),
-            "Frequency (MHz)": tk.StringVar(value="915"),
-            "Rx antenna gain (dBi)": tk.StringVar(value="10"),
-            "Rx cable loss (dB)": tk.StringVar(value="1"),
-            "Rx min sensitivity (dBm)": tk.StringVar(value="-100"),
-            "User distance (nmi)": tk.StringVar(value="50"),
-            "Noise bandwidth (kHz)": tk.StringVar(value="125"),
-            "Rx noise figure (dB)": tk.StringVar(value="6"),
-            "Antenna noise temp (K)": tk.StringVar(value="290"),
-            "Required SNR (dB)": tk.StringVar(value="10"),
-            "Misc/fade loss (dB)": tk.StringVar(value="0"),
-            "Design margin (dB)": tk.StringVar(value="20"),
-        }
+        defaults = lc.LinkParams()
+        self.inputs = {label: tk.StringVar(value=f"{getattr(defaults, name):g}")
+                       for name, label in lc.FIELD_LABELS.items()}
 
         self._draggable = None  # will hold DraggablePoint
         self._build_ui()
@@ -240,76 +159,27 @@ class App(tk.Tk):
             self._draggable = None
 
         try:
-            tx_w = self._parse("Transmit power (W)")
-            tx_gain = self._parse("Tx antenna gain (dBi)")
-            tx_loss = self._parse("Tx cable loss (dB)")
-            f_mhz = self._parse("Frequency (MHz)")
-            rx_gain = self._parse("Rx antenna gain (dBi)")
-            rx_loss = self._parse("Rx cable loss (dB)")
-            rx_sens = self._parse("Rx min sensitivity (dBm)")
-            user_nmi = self._parse("User distance (nmi)")
-            bw_khz = self._parse("Noise bandwidth (kHz)")
-            nf_db = self._parse("Rx noise figure (dB)")
-            t_ant_k = self._parse("Antenna noise temp (K)")
-            snr_req = self._parse("Required SNR (dB)")
-            misc_loss = self._parse("Misc/fade loss (dB)")
-            design_margin = self._parse("Design margin (dB)")
-            if f_mhz <= 0:
-                raise ValueError("Frequency must be > 0.")
-            if user_nmi <= 0:
-                raise ValueError("User distance must be > 0.")
-            if bw_khz <= 0:
-                raise ValueError("Noise bandwidth must be > 0.")
-            if nf_db < 0:
-                raise ValueError("Noise figure must be >= 0 dB.")
-            if t_ant_k < 0:
-                raise ValueError("Antenna noise temperature must be >= 0 K.")
-            if rx_loss < 0:
-                raise ValueError("Rx cable loss must be >= 0 dB (passive line in the noise model).")
-            pt_dbm = w_to_dbm(tx_w)
-            if rx_input_noise_temp_k(t_ant_k, rx_loss, nf_db) <= 0:
-                raise ValueError("Total noise temperature is 0 K (T_A = 0 K, NF = 0 dB, "
-                                 "Rx loss = 0 dB): SNR is undefined. Raise at least one.")
+            p = lc.LinkParams(**{name: self._parse(label)
+                                 for name, label in lc.FIELD_LABELS.items()})
+            b = lc.budget(p, "advanced")
         except Exception as e:
             messagebox.showerror("Input error", str(e))
             return
 
-        # --- Link budget (all dB / dBm) ---------------------------------------
-        # EIRP = P_t + G_t - L_t; received power at the receiver input, Friis [2]:
-        #   P_r(d) = EIRP - L_misc - L_bf(f, d) + G_r - L_rx
-        eirp_dbm = pt_dbm + tx_gain - tx_loss
-        # Noise referred to the receiver input: N = k T_in B [3], [4]
-        t_in_k = rx_input_noise_temp_k(t_ant_k, rx_loss, nf_db)
-        n_dbm = noise_power_dbm(t_in_k, bw_khz * 1e3)
-        # Sensitivity implied by the noise model: S = N + SNR_req
-        sens_derived = n_dbm + snr_req
+        # Unpacked for the plot and summary below; equations are in linkcore.py
+        f_mhz, user_nmi = p.freq_mhz, p.user_dist_nmi
+        tx_gain, tx_loss, rx_gain, rx_loss = p.tx_gain_dbi, p.tx_loss_db, p.rx_gain_dbi, p.rx_loss_db
+        misc_loss, rx_sens, snr_req = p.misc_loss_db, p.rx_sens_dbm, p.snr_req_db
+        bw_khz, nf_db, t_ant_k, design_margin = p.noise_bw_khz, p.nf_db, p.t_ant_k, p.design_margin_db
+        eirp_dbm, t_in_k, n_dbm = b.eirp_dbm, b.t_in_k, b.n_dbm
+        sens_derived, dm_nmi, close_nmi = b.ref_dbm, b.dm_nmi, b.closure_nmi
 
-        # Distances: SNR = SNR_req + design margin, and SNR = SNR_req (link closure)
-        dm_nmi = distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, misc_loss,
-                                     n_dbm + snr_req + design_margin)
-        close_nmi = distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, misc_loss,
-                                        sens_derived)
-
-        # X range scales with the user distance: +10 nmi of headroom for longer
-        # links, 2x the user distance for short ones (< 10 nmi) so the marker is
-        # not squashed against the left edge. The design-margin point is included
-        # only if it is within DM_MAX_FACTOR x the user distance.
-        if user_nmi >= 10.0:
-            xmax_nmi = max(user_nmi + 10.0, 1.2 * user_nmi)
-        else:
-            xmax_nmi = 2.0 * user_nmi
-        if dm_nmi <= DM_MAX_FACTOR * user_nmi:
-            xmax_nmi = max(xmax_nmi, 1.05 * dm_nmi)
-        # Start below every marker so np.interp never clamps to the first sample.
-        # Floor at 1e-4 nmi (~0.6 ft) so log10(d) stays finite.
-        xmin_nmi = max(1e-4, min(0.1, 0.5 * user_nmi, 0.5 * dm_nmi))
-        d_nmi = np.linspace(xmin_nmi, xmax_nmi, 1200)
+        xmin_nmi, xmax_nmi = lc.plot_range_nmi(user_nmi, dm_nmi)
+        d_nmi = lc.distance_grid(xmin_nmi, xmax_nmi)
         dm_in_range = xmin_nmi <= dm_nmi <= xmax_nmi
-        d_km = d_nmi * KM_PER_NMI
 
-        Lfs = fspl_db(f_mhz, d_km)
-        pr_dbm = eirp_dbm - misc_loss - Lfs + rx_gain - rx_loss
-        snr_db = pr_dbm - n_dbm           # SNR at the receiver input
+        pr_dbm = b.pr_dbm(d_nmi)
+        snr_db = b.snr_db(d_nmi)          # SNR at the receiver input
         sens_margin = pr_dbm - rx_sens    # margin over the entered sensitivity
         snr_target = snr_req + design_margin
 
