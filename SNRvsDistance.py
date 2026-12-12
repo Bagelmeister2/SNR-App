@@ -75,6 +75,27 @@ class DraggablePoint:
     def on_release(self, event):
         self.dragging = False
 
+
+# Input groups per mode: (frame title, [field names]). "cable_total" is Simple
+# mode's combined cable loss, mapped onto tx_loss_db / rx_loss_db on switch.
+SIMPLE_GROUPS = [
+    ("Transmitter", ["tx_power_w", "tx_gain_dbi"]),
+    ("Path", ["freq_mhz", "user_dist_nmi", "cable_total"]),
+    ("Receiver", ["rx_gain_dbi", "rx_sens_dbm"]),
+]
+ADVANCED_GROUPS = [
+    ("Transmitter", ["tx_power_w", "tx_gain_dbi", "tx_loss_db"]),
+    ("Path", ["freq_mhz", "user_dist_nmi", "misc_loss_db"]),
+    ("Receiver", ["rx_gain_dbi", "rx_loss_db", "rx_sens_dbm"]),
+    ("Noise", ["noise_bw_khz", "nf_db", "t_ant_k"]),
+    ("Requirement", ["snr_req_db", "design_margin_db"]),
+]
+SIMPLE_LABELS = {
+    "cable_total": "Cable loss, total (dB)",
+    "rx_sens_dbm": "Rx sensitivity (dBm, datasheet)",
+}
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -82,51 +103,105 @@ class App(tk.Tk):
         self.geometry("1100x720")
 
         defaults = lc.LinkParams()
-        self.inputs = {label: tk.StringVar(value=f"{getattr(defaults, name):g}")
-                       for name, label in lc.FIELD_LABELS.items()}
+        # One shared state for both modes: switching modes never discards a value.
+        self.vars = {name: tk.StringVar(value=f"{getattr(defaults, name):g}")
+                     for name in lc.FIELD_LABELS}
+        self.vars["cable_total"] = tk.StringVar(value=f"{defaults.cable_loss_total_db:g}")
+        self.mode = tk.StringVar(value="simple")   # Simple on first run
+        self._shown_mode = "simple"
 
         self._draggable = None  # will hold DraggablePoint
         self._build_ui()
         self._init_plot()
 
+    # --- UI ---------------------------------------------------------------
     def _build_ui(self):
-        frm = ttk.Frame(self)
-        frm.pack(side=tk.TOP, fill=tk.X, padx=10, pady=8)
+        bar = ttk.Frame(self)
+        bar.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(8, 0))
+        ttk.Label(bar, text="Mode:").pack(side=tk.LEFT)
+        for value, text in (("simple", "Simple"), ("advanced", "Advanced")):
+            ttk.Radiobutton(bar, text=text, value=value, variable=self.mode,
+                            command=self.on_mode).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=6)
+        ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=6)
+        ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=6)
 
-        for i, (label, var) in enumerate(self.inputs.items()):
-            r, c = divmod(i, 5)
-            sub = ttk.Frame(frm)
-            sub.grid(row=r, column=c, padx=8, pady=4, sticky="w")
-            ttk.Label(sub, text=label).pack(anchor="w")
-            ttk.Entry(sub, textvariable=var, width=14).pack(anchor="w")
+        self.inputs_frame = ttk.Frame(self)
+        self.inputs_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
+        self._build_inputs()
 
-        btns = ttk.Frame(self)
-        btns.pack(side=tk.TOP, fill=tk.X, padx=10)
-        ttk.Button(btns, text="Plot", command=self.on_plot).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="Save Image", command=self.on_save).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="Quit", command=self.destroy).pack(side=tk.LEFT, padx=6)
+        self.banner = ttk.Label(self, text="", foreground="#9a5b00")
+        self.banner.pack(side=tk.TOP, fill=tk.X, padx=14)
 
         self.fig = plt.Figure(figsize=(10, 4.8), dpi=100)
         self.canvas = FigureCanvasTkAgg(self.fig, master=self)
         self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=8)
+        self.bind("<Return>", lambda _e: self.on_plot())
+
+    def _build_inputs(self):
+        for child in self.inputs_frame.winfo_children():
+            child.destroy()
+        simple = self.mode.get() == "simple"
+        groups = SIMPLE_GROUPS if simple else ADVANCED_GROUPS
+        for col, (title, names) in enumerate(groups):
+            box = ttk.LabelFrame(self.inputs_frame, text=title)
+            box.grid(row=0, column=col, padx=4, sticky="nw")
+            for row, name in enumerate(names):
+                label = (SIMPLE_LABELS.get(name) if simple else None) or lc.FIELD_LABELS[name]
+                ttk.Label(box, text=label).grid(row=row, column=0, padx=(6, 4), pady=2, sticky="w")
+                ttk.Entry(box, textvariable=self.vars[name], width=10).grid(
+                    row=row, column=1, padx=(0, 6), pady=2, sticky="w")
+
+    def _sync_cable_loss(self, new_mode):
+        """Carry the cable loss across a mode switch (see linkcore.split_cable_loss)."""
+        try:
+            if new_mode == "advanced":
+                total = float(self.vars["cable_total"].get())
+                tx, rx = lc.split_cable_loss(total, float(self.vars["rx_loss_db"].get()))
+                self.vars["tx_loss_db"].set(f"{tx:g}")
+                self.vars["rx_loss_db"].set(f"{rx:g}")
+            else:
+                total = float(self.vars["tx_loss_db"].get()) + float(self.vars["rx_loss_db"].get())
+                self.vars["cable_total"].set(f"{total:g}")
+        except ValueError:
+            pass  # leave the fields as typed; on_plot reports the bad value
+
+    def on_mode(self):
+        new_mode = self.mode.get()
+        if new_mode == self._shown_mode:
+            return
+        self._sync_cable_loss(new_mode)
+        self._shown_mode = new_mode
+        self._build_inputs()
+        self.on_plot(quiet=True)
 
     def _init_plot(self):
         ax = self.fig.add_subplot(111)
-        ax.set_title("SNR and Link Margin over Distance — Free-Space Path Loss")
+        ax.set_title("Link Margin over Distance — Free-Space Path Loss")
         ax.set_xlabel("Distance (nmi)")
         ax.set_ylabel("dB")
         ax.grid(True, which="both")
         self.fig.tight_layout()
         self.canvas.draw()
 
-    def _parse(self, key):
+    def _parse(self, name):
+        label = SIMPLE_LABELS.get(name) or lc.FIELD_LABELS[name]
         try:
-            value = float(self.inputs[key].get())
+            value = float(self.vars[name].get())
         except ValueError:
-            raise ValueError(f"Invalid number for: {key}")
+            raise ValueError(f"Invalid number for: {label}")
         if not math.isfinite(value):
-            raise ValueError(f"Value must be finite for: {key}")
+            raise ValueError(f"Value must be finite for: {label}")
         return value
+
+    def read_params(self, mode):
+        """Build LinkParams from the fields. In Simple mode the combined cable loss
+        is split onto the Tx/Rx pair first, so both modes share one state."""
+        if mode == "simple":
+            tx, rx = lc.split_cable_loss(self._parse("cable_total"), self._parse("rx_loss_db"))
+            self.vars["tx_loss_db"].set(f"{tx:g}")
+            self.vars["rx_loss_db"].set(f"{rx:g}")
+        return lc.LinkParams(**{name: self._parse(name) for name in lc.FIELD_LABELS})
 
     def on_save(self):
         path = filedialog.asksaveasfilename(
@@ -152,110 +227,113 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
 
-    def on_plot(self):
+    # --- Plot -------------------------------------------------------------
+    def on_plot(self, quiet=False):
         # Clean up old draggable callbacks if present
         if self._draggable is not None:
             self._draggable.disconnect()
             self._draggable = None
 
+        mode = self.mode.get()
         try:
-            p = lc.LinkParams(**{name: self._parse(label)
-                                 for name, label in lc.FIELD_LABELS.items()})
-            b = lc.budget(p, "advanced")
+            p = self.read_params(mode)
+            b = lc.budget(p, mode)
         except Exception as e:
-            messagebox.showerror("Input error", str(e))
+            if not quiet:
+                messagebox.showerror("Input error", str(e))
             return
 
-        # Unpacked for the plot and summary below; equations are in linkcore.py
-        f_mhz, user_nmi = p.freq_mhz, p.user_dist_nmi
-        tx_gain, tx_loss, rx_gain, rx_loss = p.tx_gain_dbi, p.tx_loss_db, p.rx_gain_dbi, p.rx_loss_db
-        misc_loss, rx_sens, snr_req = p.misc_loss_db, p.rx_sens_dbm, p.snr_req_db
-        bw_khz, nf_db, t_ant_k, design_margin = p.noise_bw_khz, p.nf_db, p.t_ant_k, p.design_margin_db
-        eirp_dbm, t_in_k, n_dbm = b.eirp_dbm, b.t_in_k, b.n_dbm
-        sens_derived, dm_nmi, close_nmi = b.ref_dbm, b.dm_nmi, b.closure_nmi
+        hidden = []
+        if mode == "simple":
+            if b.hidden_loss_db:
+                hidden.append(f"misc/fade loss {b.hidden_loss_db:g} dB not applied")
+            hidden.append("noise model not used (margin is over the entered sensitivity)")
+        self.banner.configure(text=("Simple mode: " + "; ".join(hidden)) if hidden else "")
 
-        xmin_nmi, xmax_nmi = lc.plot_range_nmi(user_nmi, dm_nmi)
+        user_nmi = p.user_dist_nmi
+        xmin_nmi, xmax_nmi = lc.plot_range_nmi(user_nmi, b.dm_nmi)
         d_nmi = lc.distance_grid(xmin_nmi, xmax_nmi)
-        dm_in_range = xmin_nmi <= dm_nmi <= xmax_nmi
+        dm_in_range = xmin_nmi <= b.dm_nmi <= xmax_nmi
+        dm = b.design_margin_db
 
-        pr_dbm = b.pr_dbm(d_nmi)
-        snr_db = b.snr_db(d_nmi)          # SNR at the receiver input
-        sens_margin = pr_dbm - rx_sens    # margin over the entered sensitivity
-        snr_target = snr_req + design_margin
-
-        # Rebuild axes each time
         self.fig.clf()
         ax = self.fig.add_subplot(111)
 
-        # Curves and shading
-        ax.plot(d_nmi, snr_db, label="SNR = Pr − N")
-        ax.plot(d_nmi, sens_margin, linestyle="--", label="Margin over sensitivity = Pr − S")
-        ax.fill_between(d_nmi, snr_db, snr_req, where=(snr_db >= snr_req), alpha=0.15,
-                        label=f"SNR ≥ required ({snr_req:.1f} dB)")
+        if mode == "simple":
+            # Margin over the entered sensitivity, M = P_r - S
+            y = b.margin_db(d_nmi)
+            y_req, y_target = 0.0, dm
+            ax.plot(d_nmi, y, label="Margin M = Pr − S")
+            ax.fill_between(d_nmi, y, 0.0, where=(y >= 0.0), alpha=0.15, label="M ≥ 0 (link closes)")
+            ylabel, readout = "Margin over sensitivity (dB)", "M"
+        else:
+            # SNR = P_r - N, with the margin over the entered sensitivity for comparison
+            y = b.snr_db(d_nmi)
+            y_req, y_target = p.snr_req_db, p.snr_req_db + dm
+            ax.plot(d_nmi, y, label="SNR = Pr − N")
+            ax.plot(d_nmi, b.pr_dbm(d_nmi) - p.rx_sens_dbm, linestyle="--",
+                    label="Margin over sensitivity = Pr − S")
+            ax.fill_between(d_nmi, y, y_req, where=(y >= y_req), alpha=0.15,
+                            label=f"SNR ≥ required ({y_req:.1f} dB)")
+            ylabel, readout = "dB", "SNR"
 
         # Guides
         ax.axhline(0, color="0.4", linestyle="--", linewidth=0.8)
-        ax.axhline(snr_req, color="C3", linestyle="--", linewidth=0.8)
-        ax.axhline(snr_target, color="C2", linestyle="--", linewidth=0.8)
+        ax.axhline(y_req, color="C3", linestyle="--", linewidth=0.8)
+        ax.axhline(y_target, color="C2", linestyle="--", linewidth=0.8)
 
-        # Design-margin distance
         if dm_in_range:
-            ax.axvline(dm_nmi, color="C2", linestyle=":", linewidth=1.2,
-                       label=f"SNR = req + {design_margin:.1f} dB @ {dm_nmi:.2f} nmi")
-            ax.plot([dm_nmi], [snr_target], marker="o", color="C2")
-            ax.annotate(f"{snr_target:.1f} dB @ {dm_nmi:.2f} nmi",
-                        xy=(dm_nmi, snr_target), xytext=(-8, -22), textcoords="offset points",
-                        ha="right", va="top",  # below-left: clear of the curve and the user label
-                        arrowprops=dict(arrowstyle="->", lw=1))
+            what = "M" if mode == "simple" else "SNR = req +"
+            ax.axvline(b.dm_nmi, color="C2", linestyle=":", linewidth=1.2,
+                       label=f"{what} {dm:.1f} dB @ {b.dm_nmi:.2f} nmi")
+            ax.plot([b.dm_nmi], [y_target], marker="o", color="C2")
 
-        # User distance vertical
-        y_user = float(np.interp(user_nmi, d_nmi, snr_db))
+        y_user = float(np.interp(user_nmi, d_nmi, y))
         ax.axvline(user_nmi, color="C4", linestyle="-.", linewidth=1.2,
                    label=f"User dist. @ {user_nmi:.2f} nmi")
         ax.plot([user_nmi], [y_user], marker="s", color="C4")
-        ax.annotate(f"SNR {y_user:.1f} dB @ {user_nmi:.2f} nmi",
+        ax.annotate(f"{readout} {y_user:.1f} dB @ {user_nmi:.2f} nmi",
                     xy=(user_nmi, y_user), xytext=(8, 12), textcoords="offset points",
                     arrowprops=dict(arrowstyle="->", lw=1))
 
-        # Draggable point on the SNR curve — starts at the user distance
-        self._draggable = DraggablePoint(ax, d_nmi, snr_db, x0=user_nmi, label="Draggable point (SNR)")
+        self._draggable = DraggablePoint(ax, d_nmi, y, x0=user_nmi, label=f"Draggable point ({readout})")
 
-        # Axes and secondary x-axis
-        ax.set_title("SNR and Link Margin over Distance — Free-Space Path Loss")
+        title = ("Link Margin over Distance — Free-Space Path Loss" if mode == "simple"
+                 else "SNR and Link Margin over Distance — Free-Space Path Loss")
+        ax.set_title(title)
         ax.set_xlabel("Distance (nmi)")
-        ax.set_ylabel("dB")
+        ax.set_ylabel(ylabel)
         ax.grid(True, which="both")
-
-        def nmi_to_km(x): return x * KM_PER_NMI
-        def km_to_nmi(x): return x / KM_PER_NMI
-        ax2 = ax.secondary_xaxis('top', functions=(nmi_to_km, km_to_nmi))
+        ax2 = ax.secondary_xaxis('top', functions=(lambda x: x * KM_PER_NMI, lambda x: x / KM_PER_NMI))
         ax2.set_xlabel("Distance (km)")
 
-        # Parameter summary, shown as the legend title so the two always form
-        # one box. The box sits outside the axes, right of the plot, so it can
-        # never cover the curve or the marker annotations.
         dm_note = "" if dm_in_range else " (off plot)"
-        textbox = (f"EIRP: {eirp_dbm:.1f} dBm   f = {f_mhz:.3f} MHz\n"
-                   f"Tx G/L: {tx_gain:+.1f} / {0.0 - tx_loss:+.1f} dB\n"
-                   f"Rx G/L: {rx_gain:+.1f} / {0.0 - rx_loss:+.1f} dB\n"
-                   f"Misc/fade loss: {0.0 - misc_loss:+.1f} dB\n"
-                   f"B = {bw_khz:g} kHz  NF = {nf_db:.1f} dB  T_A = {t_ant_k:g} K\n"
-                   f"T_in = {t_in_k:.0f} K  N = {n_dbm:.1f} dBm\n"
-                   f"S (N+SNR_req) = {sens_derived:.1f} dBm (entered {rx_sens:.1f})\n"
-                   f"SNR = req @ {close_nmi:.2f} nmi\n"
-                   f"SNR = req+{design_margin:g} dB @ {dm_nmi:.2f} nmi{dm_note}")
-        ax.legend(
-            loc="upper left",
-            bbox_to_anchor=(1.02, 1.0),
-            borderaxespad=0.0,
-            title=textbox,
-            title_fontproperties={"family": "monospace", "size": 8},
-            alignment="left",
-            framealpha=0.8,
-            fontsize=8,
-        )
+        if mode == "simple":
+            textbox = (f"Pt = {b.pt_dbm:.1f} dBm   f = {p.freq_mhz:.3f} MHz\n"
+                       f"G_t / G_r: {p.tx_gain_dbi:+.1f} / {p.rx_gain_dbi:+.1f} dBi\n"
+                       f"Cable loss (total): {-p.cable_loss_total_db:+.1f} dB\n"
+                       f"S (datasheet) = {p.rx_sens_dbm:.1f} dBm\n"
+                       f"Closes (M = 0) @ {b.closure_nmi:.2f} nmi\n"
+                       f"M = {dm:g} dB @ {b.dm_nmi:.2f} nmi{dm_note}\n"
+                       f"At user dist.: M = {y_user:+.1f} dB")
+        else:
+            textbox = (f"EIRP: {b.eirp_dbm:.1f} dBm   f = {p.freq_mhz:.3f} MHz\n"
+                       f"Tx G/L: {p.tx_gain_dbi:+.1f} / {0.0 - p.tx_loss_db:+.1f} dB\n"
+                       f"Rx G/L: {p.rx_gain_dbi:+.1f} / {0.0 - p.rx_loss_db:+.1f} dB\n"
+                       f"Misc/fade loss: {0.0 - p.misc_loss_db:+.1f} dB\n"
+                       f"B = {p.noise_bw_khz:g} kHz  NF = {p.nf_db:.1f} dB  T_A = {p.t_ant_k:g} K\n"
+                       f"T_in = {b.t_in_k:.0f} K  N = {b.n_dbm:.1f} dBm\n"
+                       f"S (N+SNR_req) = {b.ref_dbm:.1f} dBm (entered {p.rx_sens_dbm:.1f})\n"
+                       f"SNR = req @ {b.closure_nmi:.2f} nmi\n"
+                       f"SNR = req+{dm:g} dB @ {b.dm_nmi:.2f} nmi{dm_note}")
+        if mode == "simple" and b.closure_nmi > 100.0:
+            textbox += "\nFree space only: no horizon check"
+        ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0,
+                  title=textbox, title_fontproperties={"family": "monospace", "size": 8},
+                  alignment="left", framealpha=0.8, fontsize=8)
         self.fig.tight_layout()
         self.canvas.draw()
+
 
 if __name__ == "__main__":
     App().mainloop()
