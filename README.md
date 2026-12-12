@@ -4,17 +4,21 @@ as a function of distance, using the free-space path loss (FSPL) model and a
 thermal noise floor (kTB plus receiver noise figure).
 
 Features:
-- Inputs: transmit power, antenna gains, cable losses, frequency, receiver
-  sensitivity, user distance, noise bandwidth, receiver noise figure, antenna
-  noise temperature, required SNR, misc/fade loss and design margin.
-- Computes EIRP, the receiver-input noise temperature and noise power, the
-  sensitivity implied by the noise model (N + SNR_req), and closed-form distances
-  where SNR = SNR_req (link closure) and SNR = SNR_req + design margin.
-- Plots SNR (Pr − N) and margin over the entered sensitivity (Pr − S), with guides
-  for 0 dB, the required SNR, the design-margin SNR and the user distance.
-- Interactive draggable marker to read SNR anywhere along the curve.
-- Dual x-axis: distance in nautical miles (bottom) and kilometers (top).
-- Parameter summary box with the link budget and noise details.
+- Two modes in one window, sharing one set of values (see "Modes"):
+  - **Simple**: seven datasheet inputs; plots the margin over receiver
+    sensitivity, M = P_r − S, with a fixed 20 dB design margin.
+  - **Advanced**: the full thermal noise model; plots M = SNR − SNR_req, or SNR
+    itself, selectable.
+- Margin bands: red where the link does not close (M < 0), amber between 0 and the
+  design margin, green above it.
+- Draggable readout: grab the orange number on the plot and drag it along the
+  curve; it snaps to the trace, and the info panel shows the line-item budget at
+  that distance.
+- Collapsible "Link budget" panel on the right (Hide info / Show info) with inputs,
+  noise terms, closure and design-margin distances (nmi and km).
+- Log distance axis, ±3 dB sweep of the reference level, hover readout in the
+  status line, dual x axis (nmi bottom, km top).
+- Save Image (PNG, JPEG, PDF, SVG at 300 dpi) includes the panel text beside the plot.
 
 Intended Use:
 This tool provides a quick way to visualize link budget margins over distance
@@ -27,6 +31,50 @@ py -m pip install -r requirements.txt
 py SNRvsDistance.py
 ```
 See README.txt for step-by-step Windows setup.
+
+Code layout: `linkcore.py` holds every equation (pure functions, sources in the
+docstrings), `plotting.py` the shared plot, `SNRvsDistance.py` the Tk window only.
+Tests (headless, no display needed):
+```
+py -m pip install pytest
+py -m pytest
+```
+GitHub Actions runs the same tests on every push and pull request.
+
+## Modes
+
+Switch with the Mode buttons at the top. Values typed in one mode are kept in the
+other; Simple mode hides fields, it never resets them.
+
+| | Simple | Advanced |
+|---|---|---|
+| Inputs | P_t, G_t, f, user distance, cable loss (total), G_r, S | All 14 (see "Inputs explained") |
+| Margin plotted | M = P_r − S (eq. 9) | M = SNR − SNR_req (eq. 10), or SNR |
+| Noise model | Not used | eq. 4–7 |
+| Design margin | Fixed 20 dB | Input (default 20 dB) |
+| Misc/fade loss | Not applied (a banner says so if non-zero) | Applied |
+
+**Cable loss across modes.** Simple mode has one total cable loss. When it changes,
+the Rx share is kept and the difference goes to the Tx side, because only the Rx
+share enters the noise temperature (eq. 4) and the Tx share only lowers EIRP. If
+the new total is below the old Rx share, all of it becomes Rx loss. Advanced →
+Simple shows L_t + L_rx. In Simple mode the split has no effect on the result.
+
+**Why both modes share one axis.** Advanced mode's reference level is the
+sensitivity implied by the noise model, S = N + SNR_req (eq. 7), so
+SNR − SNR_req = P_r − N − SNR_req = P_r − S. Both modes therefore plot "received
+power over a sensitivity", with the bands at the same margin values; only the
+source of S differs (datasheet vs. noise model). The SNR view adds SNR_req back to
+the y values and shifts the bands up by the same amount.
+
+**Default sensitivity.** −100 dBm, kept from earlier versions. The Advanced
+defaults imply S = N + SNR_req = −107.0 dBm, so with defaults Simple mode is 7 dB
+more conservative than Advanced mode (closure 353.6 vs. 792.2 nmi, ×0.45).
+Enter your radio's datasheet value.
+
+**±3 dB sweep.** Draws M ± 3 dB, i.e. the reference (S or SNR_req) 3 dB better
+and worse. In free space this scales every distance by 10^(±3/20) = ×1.413 / ×0.708
+(rule 2 under "Inputs explained"); the panel lists the swept closure distances.
 
 For what each input means, how it moves the result and typical values, see
 "Inputs explained". A step-by-step hand calculation with the default inputs is in
@@ -46,6 +94,8 @@ All quantities in dB/dBm unless noted. Linear ratios are written L, F.
 | 6 | SNR | SNR = P_r − N | [4] Ch. 14 |
 | 7 | Sensitivity implied by the noise model | S = N + SNR_req | [4] Ch. 14 |
 | 8 | Distance for a target P_r | d = 10^((EIRP − L_misc + G_r − L_rx − P_r,target − 32.45 − 20 log₁₀ f) / 20) km | eq. 2 and 3 solved for d |
+| 9 | Margin, Simple mode | M = P_r − S, with P_r = P_t + G_t − L_cable + G_r − L_bf | eq. 3 with L_misc = 0, L_t + L_rx = L_cable |
+| 10 | Margin, Advanced mode | M = SNR − SNR_req = P_r − (N + SNR_req) | eq. 6, 7 |
 
 Notes on the equations:
 - **FSPL constant.** For f in MHz and d in km the constant is
@@ -153,7 +203,7 @@ be small before a cold sky is worth anything.
 |---|---|---|---|---|
 | **Required SNR** SNR_req | dB | eq. 7, 8; red guide line | Moves the closure line and both closure distances; the SNR curve itself is unchanged. +1 dB requirement = closure distance ×0.89. Convert from E_b/N₀: SNR = E_b/N₀ + 10 log₁₀(R_b / B) [16]. | LoRa SF7 to SF12: −7.5 to −20 dB (spreading gain makes it negative) [7]. Uncoded BPSK at BER 10⁻⁵: E_b/N₀ = 9.6 dB [16]. DVB-S2: E_s/N₀ from −2.35 dB (QPSK 1/4) to 16.05 dB (32APSK 9/10) [12]. The 10 dB default is conservative for LoRa. |
 | **Design margin** | dB | green guide line; eq. 8 with target N + SNR_req + margin | Moves the design-margin distance by 10^(−Δ/20); does not touch the curves. The design-margin distance is always the closure distance × 10^(−margin/20) (20 dB → ÷10). | Margin covers what the model does not: fading, aging, pointing, interference. Fixed line-of-sight links commonly carry 3–10 dB *(practice)*; the 20 dB default is about the 99 % Rayleigh fade depth derived above. Do not count fading twice in both Misc/fade loss and here. |
-| **Rx min sensitivity** S | dBm | dashed curve only: P_r − S | Shown for comparison with a datasheet; it does not enter the noise model. If the noise model is right, S ≈ N + SNR_req. | SX1276 at 125 kHz: −123 dBm (SF7) to −136 dBm (SF12) [7]. Mode S transponder MTL: −74 ± 3 dBm [13]. GPS L1 C/A minimum received signal: −158.5 dBW = −128.5 dBm, below the thermal noise in its band; it works because despreading adds processing gain [11]. |
+| **Rx min sensitivity** S | dBm | Simple: eq. 9, the margin reference. Advanced: dotted curve only, P_r − S | In Simple mode +1 dB of S is −1 dB of margin. In Advanced mode it is shown for comparison with a datasheet; it does not enter the noise model. If the noise model is right, S ≈ N + SNR_req. | SX1276 at 125 kHz: −123 dBm (SF7) to −136 dBm (SF12) [7]. Mode S transponder MTL: −74 ± 3 dBm [13]. GPS L1 C/A minimum received signal: −158.5 dBW = −128.5 dBm, below the thermal noise in its band; it works because despreading adds processing gain [11]. |
 | **User distance** | nmi | evaluation point only | Picks where the SNR marker sits and sets the plot range. It does not change any curve. | Must also be within the radio horizon, which free space ignores (see the worked example). |
 
 **Cross-check of the noise model against a datasheet.** Semtech writes LoRa
@@ -163,6 +213,11 @@ datasheet's measured −136 dBm [7]. The app's defaults are this same receiver w
 SNR_req = +10 dB instead of −20 dB.
 
 ## Worked example (app defaults)
+
+The steps below are Advanced mode. Simple mode with its defaults (S = −100 dBm,
+total cable loss 2 dB) is short: P_r(50 nmi) = 30 + 10 − 2 + 10 − 131.01 =
+−83.01 dBm, so M = +17.0 dB; closure (M = 0) at 353.63 nmi and M = 20 dB at
+35.36 nmi (eq. 8 with target −100 and −80 dBm).
 
 Inputs: P_t = 1 W, G_t = 10 dBi, L_t = 1 dB, f = 915 MHz, G_r = 10 dBi, L_rx = 1 dB,
 S = −100 dBm, d = 50 nmi, B = 125 kHz, NF = 6 dB, T_A = 290 K, SNR_req = 10 dB,

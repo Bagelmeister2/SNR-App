@@ -1,147 +1,41 @@
-"""SNR and link margin over distance for a free-space RF link.
+"""SNR and link margin over distance for a free-space RF link (Tk GUI).
 
-Equations and sources (see README.md, "Equations and sources"):
-
-[1] ITU-R P.525-5 (11/2024), "Calculation of free-space attenuation",
-    Sec. 2.3 eq. (6): L_bf = 32.4 + 20 log10 f(MHz) + 20 log10 d(km) dB.
-    https://www.itu.int/rec/R-REC-P.525
-[2] H. T. Friis, "A Note on a Simple Transmission Formula," Proc. IRE,
-    vol. 34, no. 5, pp. 254-256, May 1946, doi:10.1109/JRPROC.1946.234568.
-[3] H. T. Friis, "Noise Figures of Radio Receivers," Proc. IRE, vol. 32,
-    no. 7, pp. 419-422, Jul. 1944, doi:10.1109/JRPROC.1944.232049.
-[4] D. M. Pozar, Microwave Engineering, 4th ed., Wiley, 2012, Ch. 10
-    (noise temperature, noise figure, lossy line, cascades) and Ch. 14
-    (Friis formula, link budget, system noise temperature).
-[5] BIPM, The International System of Units (SI Brochure), 9th ed., 2019:
-    k = 1.380649e-23 J/K exactly. https://physics.nist.gov/cgi-bin/cuu/Value?k
-[6] ITU-R P.372-18 (09/2026), "Radio noise" (external/antenna noise
-    temperature). https://www.itu.int/rec/R-REC-P.372
+All equations live in linkcore.py, with their sources; this file is the UI only.
 """
 import math
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
-import numpy as np
+import tkinter.font as tkfont
 import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
-KM_PER_NMI = 1.852          # exact, international nautical mile
+import linkcore as lc
+import plotting
+
 SAVE_DPI = 300              # 10 x 4.8 in figure -> 3000 x 1440 px
-DM_MAX_FACTOR = 10.0        # show the design-margin point only if within 10x the user distance
-
-# --- Physical constants -----------------------------------------------------
-K_BOLTZMANN = 1.380649e-23  # J/K, exact by definition [5]
-T0_K = 290.0                # K, standard reference temperature for noise figure [3], [4]
-C_M_PER_S = 299_792_458.0   # m/s, exact by definition [5]
-
-# FSPL constant for f in MHz and d in km: 20*log10(4*pi*1e6*1e3 / c) = 32.4478 dB.
-# Derived from the Friis free-space loss (4*pi*d/lambda)^2 [2]; ITU-R P.525
-# eq. (6) rounds it to 32.4 [1]. The unrounded value is used here.
-FSPL_CONST_DB = 20.0 * math.log10(4.0 * math.pi * 1e6 * 1e3 / C_M_PER_S)
 
 
-def w_to_dbm(watts: float) -> float:
-    if watts <= 0:
-        raise ValueError("Transmit power (W) must be > 0.")
-    return 10 * math.log10(watts * 1000.0)
+# Input groups per mode: (frame title, [field names]). "cable_total" is Simple
+# mode's combined cable loss, mapped onto tx_loss_db / rx_loss_db on switch.
+SIMPLE_GROUPS = [
+    ("Transmitter", ["tx_power_w", "tx_gain_dbi"]),
+    ("Path", ["freq_mhz", "user_dist_nmi", "cable_total"]),
+    ("Receiver", ["rx_gain_dbi", "rx_sens_dbm"]),
+]
+ADVANCED_GROUPS = [
+    ("Transmitter", ["tx_power_w", "tx_gain_dbi", "tx_loss_db"]),
+    ("Path", ["freq_mhz", "user_dist_nmi", "misc_loss_db"]),
+    ("Receiver", ["rx_gain_dbi", "rx_loss_db", "rx_sens_dbm"]),
+    ("Noise", ["noise_bw_khz", "nf_db", "t_ant_k"]),
+    ("Requirement", ["snr_req_db", "design_margin_db"]),
+]
+SIMPLE_LABELS = {
+    "cable_total": "Cable loss, total (dB)",
+    "rx_sens_dbm": "Rx sensitivity (dBm, datasheet)",
+}
 
-
-def fspl_db(f_mhz, d_km):
-    """Free-space basic transmission loss (dB) between isotropic antennas [1] eq. (6), [2]."""
-    return FSPL_CONST_DB + 20.0 * np.log10(f_mhz) + 20.0 * np.log10(d_km)
-
-
-def rx_input_noise_temp_k(t_ant_k: float, rx_loss_db: float, nf_db: float) -> float:
-    """System noise temperature (K) referred to the receiver input.
-
-    Chain: antenna (T_A) -> Rx cable (loss L, physical temperature T0) -> receiver (F).
-      - A matched lossy line at physical temperature T has gain 1/L and
-        equivalent input noise temperature T_e = (L - 1) T            [4] Ch. 10
-      - Receiver equivalent input noise temperature T_e = (F - 1) T0  [3], [4] Ch. 10
-    Referring the antenna and line noise through the line (x 1/L) to the receiver input:
-      T_in = T_A / L + T0 (1 - 1/L) + T0 (F - 1)
-    With T_A = T0 this reduces to F*T0: the cable then lowers only the signal, not the
-    noise at the receiver input.
-    """
-    L = 10.0 ** (rx_loss_db / 10.0)
-    F = 10.0 ** (nf_db / 10.0)
-    return t_ant_k / L + T0_K * (1.0 - 1.0 / L) + T0_K * (F - 1.0)
-
-
-def noise_power_dbm(t_sys_k: float, bw_hz: float) -> float:
-    """Thermal noise power N = k T B (dBm) [3], [4]. At T = 290 K, kT = -173.98 dBm/Hz."""
-    return 10.0 * math.log10(K_BOLTZMANN * t_sys_k * bw_hz * 1e3)
-
-
-def distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain_db, rx_loss_db, misc_loss_db, pr_target_dbm):
-    """Closed-form distance (nmi) at which received power equals pr_target_dbm.
-
-    Solves Pr = EIRP - L_misc - L_bf(f, d) + G_r - L_rx for d, with L_bf from [1] eq. (6).
-    """
-    rhs = (eirp_dbm - misc_loss_db + rx_gain_db - rx_loss_db - pr_target_dbm
-           - FSPL_CONST_DB - 20.0 * math.log10(f_mhz))
-    d_km = 10.0 ** (rhs / 20.0)
-    return d_km / KM_PER_NMI
-
-
-class DraggablePoint:
-    """A point constrained to the SNR curve, draggable by mouse."""
-    def __init__(self, ax, x_arr, y_arr, x0, label="Draggable point"):
-        self.ax = ax
-        self.canvas = ax.figure.canvas
-        self.x_arr = np.asarray(x_arr)
-        self.y_arr = np.asarray(y_arr)
-        self.dragging = False
-
-        y0 = float(np.interp(x0, self.x_arr, self.y_arr))
-        (self.artist,) = ax.plot([x0], [y0], marker="^", markersize=8, linestyle="None",
-                                color="C5", label=label)
-        self.ann = ax.annotate(
-            f"{y0:.1f} dB @ {x0:.2f} nmi",
-            xy=(x0, y0),
-            xytext=(10, -24),  # below the curve so it does not cover the user-distance label
-            textcoords="offset points",
-            arrowprops=dict(arrowstyle="->", lw=1),
-        )
-
-        self.cids = [
-            self.canvas.mpl_connect("button_press_event", self.on_press),
-            self.canvas.mpl_connect("motion_notify_event", self.on_motion),
-            self.canvas.mpl_connect("button_release_event", self.on_release),
-        ]
-
-    def disconnect(self):
-        for cid in self.cids:
-            self.canvas.mpl_disconnect(cid)
-
-    def _near_point(self, event, pixel_thresh=10):
-        if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
-            return False
-        x, y = self.artist.get_data()
-        px, py = self.ax.transData.transform((x[0], y[0]))
-        return math.hypot(event.x - px, event.y - py) <= pixel_thresh
-
-    def on_press(self, event):
-        if self._near_point(event):
-            self.dragging = True
-
-    def on_motion(self, event):
-        if not self.dragging:
-            return
-        if event.inaxes != self.ax or event.xdata is None:
-            return
-        # Constrain to curve domain and snap to curve using interpolation
-        x_min, x_max = float(self.x_arr[0]), float(self.x_arr[-1])
-        x_new = float(np.clip(event.xdata, x_min, x_max))
-        y_new = float(np.interp(x_new, self.x_arr, self.y_arr))
-        self.artist.set_data([x_new], [y_new])
-        self.ann.xy = (x_new, y_new)
-        self.ann.set_text(f"{y_new:.1f} dB @ {x_new:.2f} nmi")
-        self.canvas.draw_idle()
-
-    def on_release(self, event):
-        self.dragging = False
 
 class App(tk.Tk):
     def __init__(self):
@@ -149,65 +43,194 @@ class App(tk.Tk):
         self.title("SNR over Distance (FSPL)")
         self.geometry("1100x720")
 
-        self.inputs = {
-            "Transmit power (W)": tk.StringVar(value="1.0"),
-            "Tx antenna gain (dBi)": tk.StringVar(value="10"),
-            "Tx cable loss (dB)": tk.StringVar(value="1"),
-            "Frequency (MHz)": tk.StringVar(value="915"),
-            "Rx antenna gain (dBi)": tk.StringVar(value="10"),
-            "Rx cable loss (dB)": tk.StringVar(value="1"),
-            "Rx min sensitivity (dBm)": tk.StringVar(value="-100"),
-            "User distance (nmi)": tk.StringVar(value="50"),
-            "Noise bandwidth (kHz)": tk.StringVar(value="125"),
-            "Rx noise figure (dB)": tk.StringVar(value="6"),
-            "Antenna noise temp (K)": tk.StringVar(value="290"),
-            "Required SNR (dB)": tk.StringVar(value="10"),
-            "Misc/fade loss (dB)": tk.StringVar(value="0"),
-            "Design margin (dB)": tk.StringVar(value="20"),
-        }
+        defaults = lc.LinkParams()
+        # One shared state for both modes: switching modes never discards a value.
+        self.vars = {name: tk.StringVar(value=f"{getattr(defaults, name):g}")
+                     for name in lc.FIELD_LABELS}
+        self.vars["cable_total"] = tk.StringVar(value=f"{defaults.cable_loss_total_db:g}")
+        self.mode = tk.StringVar(value="simple")   # Simple on first run
+        self._shown_mode = "simple"
+        self.view = tk.StringVar(value="margin")    # Advanced y axis: margin or SNR
+        self.log_x = tk.BooleanVar(value=False)
+        self.sweep = tk.BooleanVar(value=False)
+        self.panel_open = True
 
-        self._draggable = None  # will hold DraggablePoint
+        self._plot = None     # plotting.PlotState of the current plot
+        self._budget = None   # linkcore.LinkBudget of the current plot
         self._build_ui()
         self._init_plot()
 
+    # --- UI ---------------------------------------------------------------
     def _build_ui(self):
-        frm = ttk.Frame(self)
-        frm.pack(side=tk.TOP, fill=tk.X, padx=10, pady=8)
+        # Named monospace font (Courier New on Windows) so the budget columns line up.
+        # A tuple like ("TkFixedFont", 9) would be read as a family name and fall back
+        # to a proportional font.
+        self.mono = tkfont.nametofont("TkFixedFont").copy()
+        self.mono.configure(size=9)
+        bar = ttk.Frame(self)
+        bar.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(8, 0))
+        ttk.Label(bar, text="Mode:").pack(side=tk.LEFT)
+        for value, text in (("simple", "Simple"), ("advanced", "Advanced")):
+            ttk.Radiobutton(bar, text=text, value=value, variable=self.mode,
+                            command=self.on_mode).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=4)
+        self.panel_btn = ttk.Button(bar, text="Hide info ▸", command=self.toggle_panel)
+        self.panel_btn.pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=4)
 
-        for i, (label, var) in enumerate(self.inputs.items()):
-            r, c = divmod(i, 5)
-            sub = ttk.Frame(frm)
-            sub.grid(row=r, column=c, padx=8, pady=4, sticky="w")
-            ttk.Label(sub, text=label).pack(anchor="w")
-            ttk.Entry(sub, textvariable=var, width=14).pack(anchor="w")
+        # Plot options on their own row, so nothing is squeezed at the default width
+        opts = ttk.Frame(self)
+        opts.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(4, 0))
+        ttk.Label(opts, text="Plot:").pack(side=tk.LEFT)
+        ttk.Checkbutton(opts, text="Log distance", variable=self.log_x,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(opts, text=f"±{lc.SWEEP_DB:g} dB sweep", variable=self.sweep,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        # Advanced-only y-axis choice; packed/unpacked by _build_inputs
+        self.view_frame = ttk.Frame(opts)
+        ttk.Label(self.view_frame, text="Y axis:").pack(side=tk.LEFT, padx=(8, 2))
+        for value, text in (("margin", "Margin (SNR − SNR_req)"), ("snr", "SNR")):
+            ttk.Radiobutton(self.view_frame, text=text, value=value, variable=self.view,
+                            command=self._replot).pack(side=tk.LEFT, padx=3)
 
-        btns = ttk.Frame(self)
-        btns.pack(side=tk.TOP, fill=tk.X, padx=10)
-        ttk.Button(btns, text="Plot", command=self.on_plot).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="Save Image", command=self.on_save).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="Quit", command=self.destroy).pack(side=tk.LEFT, padx=6)
+        self.inputs_frame = ttk.Frame(self)
+        self.inputs_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
 
-        self.fig = plt.Figure(figsize=(10, 4.8), dpi=100)
-        self.canvas = FigureCanvasTkAgg(self.fig, master=self)
-        self.canvas.get_tk_widget().pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=8)
+        self.banner = ttk.Label(self, text="", foreground="#9a5b00")
+        self.banner.pack(side=tk.TOP, fill=tk.X, padx=14)
+
+        self.status = ttk.Label(self, text=plotting.hover_text(None, None), anchor="w",
+                                font=self.mono)
+        self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=(0, 6))
+
+        body = ttk.Frame(self)
+        body.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=4)
+        # Collapsible info panel on the right; packed before the canvas so the
+        # canvas takes the remaining width and grows when the panel is hidden.
+        self.panel = ttk.Frame(body)
+        self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+        ttk.Label(self.panel, text="Link budget", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        # Scrollable text: the full Advanced budget is taller than the panel at the
+        # default window size. height=1 keeps the Text from forcing the window taller.
+        self.info = tk.Text(self.panel, width=plotting.SUMMARY_WIDTH, height=1, wrap=tk.NONE,
+                            font=self.mono, relief=tk.FLAT, borderwidth=0)
+        self.info_scroll = ttk.Scrollbar(self.panel, orient="vertical", command=self.info.yview)
+        self.info.configure(yscrollcommand=self.info_scroll.set)
+        self.info_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.info.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.info.configure(state=tk.DISABLED)
+
+        self.fig = plt.Figure(figsize=(9, 4.8), dpi=100)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=body)
+        self.canvas.get_tk_widget().pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.bind("<Return>", lambda _e: self.on_plot())
+        self._build_inputs()
+
+    def toggle_panel(self):
+        if self.panel_open:
+            self.panel.pack_forget()
+            self.panel_btn.configure(text="Show info ◂")
+        else:
+            self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+            self.panel_btn.configure(text="Hide info ▸")
+        self.panel_open = not self.panel_open
+
+    def _set_info(self, text):
+        top = self.info.yview()[0]   # keep the scroll position while dragging
+        self.info.configure(state=tk.NORMAL)
+        self.info.delete("1.0", tk.END)
+        self.info.insert("1.0", text)
+        self.info.configure(state=tk.DISABLED)
+        self.info.yview_moveto(top)
+
+    def _build_inputs(self):
+        for child in self.inputs_frame.winfo_children():
+            child.destroy()
+        simple = self.mode.get() == "simple"
+        if simple:
+            self.view_frame.pack_forget()
+        else:
+            self.view_frame.pack(side=tk.LEFT)
+        groups = SIMPLE_GROUPS if simple else ADVANCED_GROUPS
+        for col, (title, names) in enumerate(groups):
+            box = ttk.LabelFrame(self.inputs_frame, text=title)
+            box.grid(row=0, column=col, padx=4, sticky="nw")
+            for row, name in enumerate(names):
+                label = (SIMPLE_LABELS.get(name) if simple else None) or lc.FIELD_LABELS[name]
+                ttk.Label(box, text=label).grid(row=row, column=0, padx=(6, 4), pady=2, sticky="w")
+                ttk.Entry(box, textvariable=self.vars[name], width=10).grid(
+                    row=row, column=1, padx=(0, 6), pady=2, sticky="w")
+
+    def _sync_cable_loss(self, new_mode):
+        """Carry the cable loss across a mode switch (see linkcore.split_cable_loss)."""
+        try:
+            if new_mode == "advanced":
+                total = float(self.vars["cable_total"].get())
+                tx, rx = lc.split_cable_loss(total, float(self.vars["rx_loss_db"].get()))
+                self.vars["tx_loss_db"].set(f"{tx:g}")
+                self.vars["rx_loss_db"].set(f"{rx:g}")
+            else:
+                total = float(self.vars["tx_loss_db"].get()) + float(self.vars["rx_loss_db"].get())
+                self.vars["cable_total"].set(f"{total:g}")
+        except ValueError:
+            pass  # leave the fields as typed; on_plot reports the bad value
+
+    def on_mode(self):
+        new_mode = self.mode.get()
+        if new_mode == self._shown_mode:
+            return
+        self._sync_cable_loss(new_mode)
+        self._shown_mode = new_mode
+        self._build_inputs()
+        self._replot()
+
+    def _replot(self):
+        """Redraw after a toggle; keeps the readout where the user left it."""
+        marker = self._plot.readout.x if self._plot is not None else None
+        self.on_plot(quiet=True, marker_nmi=marker)
 
     def _init_plot(self):
         ax = self.fig.add_subplot(111)
-        ax.set_title("SNR and Link Margin over Distance — Free-Space Path Loss")
+        ax.set_title("Link Margin over Distance — Free-Space Path Loss")
         ax.set_xlabel("Distance (nmi)")
         ax.set_ylabel("dB")
         ax.grid(True, which="both")
         self.fig.tight_layout()
         self.canvas.draw()
 
-    def _parse(self, key):
+    def _parse(self, name):
+        label = SIMPLE_LABELS.get(name) or lc.FIELD_LABELS[name]
         try:
-            value = float(self.inputs[key].get())
+            value = float(self.vars[name].get())
         except ValueError:
-            raise ValueError(f"Invalid number for: {key}")
+            raise ValueError(f"Invalid number for: {label}")
         if not math.isfinite(value):
-            raise ValueError(f"Value must be finite for: {key}")
+            raise ValueError(f"Value must be finite for: {label}")
         return value
+
+    def _parse_or_default(self, name):
+        """Parse a field the current mode hides; fall back to its default if it holds
+        unfinished text, so a hidden field can never block the visible mode."""
+        try:
+            return self._parse(name)
+        except ValueError:
+            return getattr(lc.LinkParams(), name)
+
+    def read_params(self, mode):
+        """Build LinkParams from the fields. In Simple mode the combined cable loss
+        is split onto the Tx/Rx pair first, so both modes share one state, and only
+        the fields Simple mode shows must parse."""
+        if mode == "advanced":
+            return lc.LinkParams(**{name: self._parse(name) for name in lc.FIELD_LABELS})
+        shown = {n for _, names in SIMPLE_GROUPS for n in names}
+        values = {name: (self._parse(name) if name in shown else self._parse_or_default(name))
+                  for name in lc.FIELD_LABELS}
+        tx, rx = lc.split_cable_loss(self._parse("cable_total"), values["rx_loss_db"])
+        self.vars["tx_loss_db"].set(f"{tx:g}")
+        self.vars["rx_loss_db"].set(f"{rx:g}")
+        values.update(tx_loss_db=tx, rx_loss_db=rx)
+        return lc.LinkParams(**values)
 
     def on_save(self):
         path = filedialog.asksaveasfilename(
@@ -227,165 +250,61 @@ class App(tk.Tk):
         try:
             # Make sure layout is tidy before saving
             self.fig.tight_layout()
-            # Save at print resolution with a tight bounding box
-            self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
+            # Put the info-panel text beside the plot so the saved image is self-contained
+            box = None
+            if self._plot is not None:
+                box = self._plot.ax.text(
+                    1.02, 1.0, plotting.summary_text(self._budget, self._plot.readout.x),
+                    transform=self._plot.ax.transAxes, va="top", ha="left",
+                    family="monospace", fontsize=7, clip_on=False,
+                    bbox=dict(boxstyle="round", fc="white", ec="0.7"))
+            try:
+                # Save at print resolution with a tight bounding box
+                self.fig.savefig(path, dpi=SAVE_DPI, bbox_inches="tight", pad_inches=0.1)
+            finally:
+                if box is not None:
+                    box.remove()
+                    self.canvas.draw_idle()
             messagebox.showinfo("Saved", f"Image saved to:\n{path}")
         except Exception as e:
             messagebox.showerror("Save failed", str(e))
 
-    def on_plot(self):
-        # Clean up old draggable callbacks if present
-        if self._draggable is not None:
-            self._draggable.disconnect()
-            self._draggable = None
-
+    # --- Plot -------------------------------------------------------------
+    def on_plot(self, quiet=False, marker_nmi=None):
+        mode = self.mode.get()
         try:
-            tx_w = self._parse("Transmit power (W)")
-            tx_gain = self._parse("Tx antenna gain (dBi)")
-            tx_loss = self._parse("Tx cable loss (dB)")
-            f_mhz = self._parse("Frequency (MHz)")
-            rx_gain = self._parse("Rx antenna gain (dBi)")
-            rx_loss = self._parse("Rx cable loss (dB)")
-            rx_sens = self._parse("Rx min sensitivity (dBm)")
-            user_nmi = self._parse("User distance (nmi)")
-            bw_khz = self._parse("Noise bandwidth (kHz)")
-            nf_db = self._parse("Rx noise figure (dB)")
-            t_ant_k = self._parse("Antenna noise temp (K)")
-            snr_req = self._parse("Required SNR (dB)")
-            misc_loss = self._parse("Misc/fade loss (dB)")
-            design_margin = self._parse("Design margin (dB)")
-            if f_mhz <= 0:
-                raise ValueError("Frequency must be > 0.")
-            if user_nmi <= 0:
-                raise ValueError("User distance must be > 0.")
-            if bw_khz <= 0:
-                raise ValueError("Noise bandwidth must be > 0.")
-            if nf_db < 0:
-                raise ValueError("Noise figure must be >= 0 dB.")
-            if t_ant_k < 0:
-                raise ValueError("Antenna noise temperature must be >= 0 K.")
-            if rx_loss < 0:
-                raise ValueError("Rx cable loss must be >= 0 dB (passive line in the noise model).")
-            pt_dbm = w_to_dbm(tx_w)
-            if rx_input_noise_temp_k(t_ant_k, rx_loss, nf_db) <= 0:
-                raise ValueError("Total noise temperature is 0 K (T_A = 0 K, NF = 0 dB, "
-                                 "Rx loss = 0 dB): SNR is undefined. Raise at least one.")
+            p = self.read_params(mode)
+            b = lc.budget(p, mode)
         except Exception as e:
-            messagebox.showerror("Input error", str(e))
+            if not quiet:
+                messagebox.showerror("Input error", str(e))
             return
 
-        # --- Link budget (all dB / dBm) ---------------------------------------
-        # EIRP = P_t + G_t - L_t; received power at the receiver input, Friis [2]:
-        #   P_r(d) = EIRP - L_misc - L_bf(f, d) + G_r - L_rx
-        eirp_dbm = pt_dbm + tx_gain - tx_loss
-        # Noise referred to the receiver input: N = k T_in B [3], [4]
-        t_in_k = rx_input_noise_temp_k(t_ant_k, rx_loss, nf_db)
-        n_dbm = noise_power_dbm(t_in_k, bw_khz * 1e3)
-        # Sensitivity implied by the noise model: S = N + SNR_req
-        sens_derived = n_dbm + snr_req
+        if self._plot is not None:
+            self._plot.disconnect()
+            self._plot = None
 
-        # Distances: SNR = SNR_req + design margin, and SNR = SNR_req (link closure)
-        dm_nmi = distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, misc_loss,
-                                     n_dbm + snr_req + design_margin)
-        close_nmi = distance_for_pr_nmi(eirp_dbm, f_mhz, rx_gain, rx_loss, misc_loss,
-                                        sens_derived)
+        hidden = []
+        if mode == "simple":
+            if b.hidden_loss_db:
+                hidden.append(f"misc/fade loss {b.hidden_loss_db:g} dB not applied")
+            hidden.append("noise model not used (margin is over the entered sensitivity)")
+        self.banner.configure(text=("Simple mode: " + "; ".join(hidden)) if hidden else "")
 
-        # X range scales with the user distance: +10 nmi of headroom for longer
-        # links, 2x the user distance for short ones (< 10 nmi) so the marker is
-        # not squashed against the left edge. The design-margin point is included
-        # only if it is within DM_MAX_FACTOR x the user distance.
-        if user_nmi >= 10.0:
-            xmax_nmi = max(user_nmi + 10.0, 1.2 * user_nmi)
-        else:
-            xmax_nmi = 2.0 * user_nmi
-        if dm_nmi <= DM_MAX_FACTOR * user_nmi:
-            xmax_nmi = max(xmax_nmi, 1.05 * dm_nmi)
-        # Start below every marker so np.interp never clamps to the first sample.
-        # Floor at 1e-4 nmi (~0.6 ft) so log10(d) stays finite.
-        xmin_nmi = max(1e-4, min(0.1, 0.5 * user_nmi, 0.5 * dm_nmi))
-        d_nmi = np.linspace(xmin_nmi, xmax_nmi, 1200)
-        dm_in_range = xmin_nmi <= dm_nmi <= xmax_nmi
-        d_km = d_nmi * KM_PER_NMI
-
-        Lfs = fspl_db(f_mhz, d_km)
-        pr_dbm = eirp_dbm - misc_loss - Lfs + rx_gain - rx_loss
-        snr_db = pr_dbm - n_dbm           # SNR at the receiver input
-        sens_margin = pr_dbm - rx_sens    # margin over the entered sensitivity
-        snr_target = snr_req + design_margin
-
-        # Rebuild axes each time
-        self.fig.clf()
-        ax = self.fig.add_subplot(111)
-
-        # Curves and shading
-        ax.plot(d_nmi, snr_db, label="SNR = Pr − N")
-        ax.plot(d_nmi, sens_margin, linestyle="--", label="Margin over sensitivity = Pr − S")
-        ax.fill_between(d_nmi, snr_db, snr_req, where=(snr_db >= snr_req), alpha=0.15,
-                        label=f"SNR ≥ required ({snr_req:.1f} dB)")
-
-        # Guides
-        ax.axhline(0, color="0.4", linestyle="--", linewidth=0.8)
-        ax.axhline(snr_req, color="C3", linestyle="--", linewidth=0.8)
-        ax.axhline(snr_target, color="C2", linestyle="--", linewidth=0.8)
-
-        # Design-margin distance
-        if dm_in_range:
-            ax.axvline(dm_nmi, color="C2", linestyle=":", linewidth=1.2,
-                       label=f"SNR = req + {design_margin:.1f} dB @ {dm_nmi:.2f} nmi")
-            ax.plot([dm_nmi], [snr_target], marker="o", color="C2")
-            ax.annotate(f"{snr_target:.1f} dB @ {dm_nmi:.2f} nmi",
-                        xy=(dm_nmi, snr_target), xytext=(-8, -22), textcoords="offset points",
-                        ha="right", va="top",  # below-left: clear of the curve and the user label
-                        arrowprops=dict(arrowstyle="->", lw=1))
-
-        # User distance vertical
-        y_user = float(np.interp(user_nmi, d_nmi, snr_db))
-        ax.axvline(user_nmi, color="C4", linestyle="-.", linewidth=1.2,
-                   label=f"User dist. @ {user_nmi:.2f} nmi")
-        ax.plot([user_nmi], [y_user], marker="s", color="C4")
-        ax.annotate(f"SNR {y_user:.1f} dB @ {user_nmi:.2f} nmi",
-                    xy=(user_nmi, y_user), xytext=(8, 12), textcoords="offset points",
-                    arrowprops=dict(arrowstyle="->", lw=1))
-
-        # Draggable point on the SNR curve — starts at the user distance
-        self._draggable = DraggablePoint(ax, d_nmi, snr_db, x0=user_nmi, label="Draggable point (SNR)")
-
-        # Axes and secondary x-axis
-        ax.set_title("SNR and Link Margin over Distance — Free-Space Path Loss")
-        ax.set_xlabel("Distance (nmi)")
-        ax.set_ylabel("dB")
-        ax.grid(True, which="both")
-
-        def nmi_to_km(x): return x * KM_PER_NMI
-        def km_to_nmi(x): return x / KM_PER_NMI
-        ax2 = ax.secondary_xaxis('top', functions=(nmi_to_km, km_to_nmi))
-        ax2.set_xlabel("Distance (km)")
-
-        # Parameter summary, shown as the legend title so the two always form
-        # one box. The box sits outside the axes, right of the plot, so it can
-        # never cover the curve or the marker annotations.
-        dm_note = "" if dm_in_range else " (off plot)"
-        textbox = (f"EIRP: {eirp_dbm:.1f} dBm   f = {f_mhz:.3f} MHz\n"
-                   f"Tx G/L: {tx_gain:+.1f} / {0.0 - tx_loss:+.1f} dB\n"
-                   f"Rx G/L: {rx_gain:+.1f} / {0.0 - rx_loss:+.1f} dB\n"
-                   f"Misc/fade loss: {0.0 - misc_loss:+.1f} dB\n"
-                   f"B = {bw_khz:g} kHz  NF = {nf_db:.1f} dB  T_A = {t_ant_k:g} K\n"
-                   f"T_in = {t_in_k:.0f} K  N = {n_dbm:.1f} dBm\n"
-                   f"S (N+SNR_req) = {sens_derived:.1f} dBm (entered {rx_sens:.1f})\n"
-                   f"SNR = req @ {close_nmi:.2f} nmi\n"
-                   f"SNR = req+{design_margin:g} dB @ {dm_nmi:.2f} nmi{dm_note}")
-        ax.legend(
-            loc="upper left",
-            bbox_to_anchor=(1.02, 1.0),
-            borderaxespad=0.0,
-            title=textbox,
-            title_fontproperties={"family": "monospace", "size": 8},
-            alignment="left",
-            framealpha=0.8,
-            fontsize=8,
-        )
+        self._budget = b
+        self._plot = plotting.draw_link_plot(
+            self.fig, b, view=self.view.get(), log_x=self.log_x.get(), sweep=self.sweep.get(),
+            marker_nmi=marker_nmi, on_move=self._on_marker, on_hover=self._on_hover)
+        self._on_marker(self._plot.readout.x, self._plot.readout.y)
         self.fig.tight_layout()
         self.canvas.draw()
+
+    def _on_marker(self, x_nmi, _y):
+        self._set_info(plotting.summary_text(self._budget, x_nmi))
+
+    def _on_hover(self, x_nmi, _y):
+        self.status.configure(text=plotting.hover_text(self._budget, x_nmi))
+
 
 if __name__ == "__main__":
     App().mainloop()

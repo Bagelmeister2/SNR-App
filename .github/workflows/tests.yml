@@ -1,0 +1,24 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb
+          python -m pip install -r requirements.txt pytest
+      - name: Run tests (core and plot headless; Tk layout under Xvfb)
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" python -m pytest -q -rs
