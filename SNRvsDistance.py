@@ -5,6 +5,7 @@ All equations live in linkcore.py, with their sources; this file is the UI only.
 import math
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import tkinter.font as tkfont
 import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
@@ -61,29 +62,37 @@ class App(tk.Tk):
 
     # --- UI ---------------------------------------------------------------
     def _build_ui(self):
+        # Named monospace font (Courier New on Windows) so the budget columns line up.
+        # A tuple like ("TkFixedFont", 9) would be read as a family name and fall back
+        # to a proportional font.
+        self.mono = tkfont.nametofont("TkFixedFont").copy()
+        self.mono.configure(size=9)
         bar = ttk.Frame(self)
         bar.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(8, 0))
         ttk.Label(bar, text="Mode:").pack(side=tk.LEFT)
         for value, text in (("simple", "Simple"), ("advanced", "Advanced")):
             ttk.Radiobutton(bar, text=text, value=value, variable=self.mode,
                             command=self.on_mode).pack(side=tk.LEFT, padx=4)
-        ttk.Separator(bar, orient="vertical").pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Checkbutton(bar, text="Log distance", variable=self.log_x,
-                        command=self._replot).pack(side=tk.LEFT, padx=4)
-        ttk.Checkbutton(bar, text=f"±{lc.SWEEP_DB:g} dB sweep", variable=self.sweep,
-                        command=self._replot).pack(side=tk.LEFT, padx=4)
-        # Advanced-only y-axis choice; packed/unpacked by _build_inputs
-        self.view_frame = ttk.Frame(bar)
-        ttk.Label(self.view_frame, text="Y axis:").pack(side=tk.LEFT, padx=(8, 2))
-        for value, text in (("margin", "Margin (SNR − SNR_req)"), ("snr", "SNR")):
-            ttk.Radiobutton(self.view_frame, text=text, value=value, variable=self.view,
-                            command=self._replot).pack(side=tk.LEFT, padx=3)
-
         ttk.Button(bar, text="Quit", command=self.destroy).pack(side=tk.RIGHT, padx=4)
         self.panel_btn = ttk.Button(bar, text="Hide info ▸", command=self.toggle_panel)
         self.panel_btn.pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="Save Image", command=self.on_save).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="Plot", command=self.on_plot).pack(side=tk.RIGHT, padx=4)
+
+        # Plot options on their own row, so nothing is squeezed at the default width
+        opts = ttk.Frame(self)
+        opts.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(4, 0))
+        ttk.Label(opts, text="Plot:").pack(side=tk.LEFT)
+        ttk.Checkbutton(opts, text="Log distance", variable=self.log_x,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        ttk.Checkbutton(opts, text=f"±{lc.SWEEP_DB:g} dB sweep", variable=self.sweep,
+                        command=self._replot).pack(side=tk.LEFT, padx=4)
+        # Advanced-only y-axis choice; packed/unpacked by _build_inputs
+        self.view_frame = ttk.Frame(opts)
+        ttk.Label(self.view_frame, text="Y axis:").pack(side=tk.LEFT, padx=(8, 2))
+        for value, text in (("margin", "Margin (SNR − SNR_req)"), ("snr", "SNR")):
+            ttk.Radiobutton(self.view_frame, text=text, value=value, variable=self.view,
+                            command=self._replot).pack(side=tk.LEFT, padx=3)
 
         self.inputs_frame = ttk.Frame(self)
         self.inputs_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
@@ -92,7 +101,7 @@ class App(tk.Tk):
         self.banner.pack(side=tk.TOP, fill=tk.X, padx=14)
 
         self.status = ttk.Label(self, text=plotting.hover_text(None, None), anchor="w",
-                                font=("TkFixedFont", 9))
+                                font=self.mono)
         self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=14, pady=(0, 6))
 
         body = ttk.Frame(self)
@@ -102,9 +111,14 @@ class App(tk.Tk):
         self.panel = ttk.Frame(body)
         self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
         ttk.Label(self.panel, text="Link budget", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
-        self.info = tk.Text(self.panel, width=40, wrap=tk.NONE, font=("TkFixedFont", 9),
-                            relief=tk.FLAT, borderwidth=0)
-        self.info.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        # Scrollable text: the full Advanced budget is taller than the panel at the
+        # default window size. height=1 keeps the Text from forcing the window taller.
+        self.info = tk.Text(self.panel, width=plotting.SUMMARY_WIDTH, height=1, wrap=tk.NONE,
+                            font=self.mono, relief=tk.FLAT, borderwidth=0)
+        self.info_scroll = ttk.Scrollbar(self.panel, orient="vertical", command=self.info.yview)
+        self.info.configure(yscrollcommand=self.info_scroll.set)
+        self.info_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.info.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.info.configure(state=tk.DISABLED)
 
         self.fig = plt.Figure(figsize=(9, 4.8), dpi=100)
@@ -123,10 +137,12 @@ class App(tk.Tk):
         self.panel_open = not self.panel_open
 
     def _set_info(self, text):
+        top = self.info.yview()[0]   # keep the scroll position while dragging
         self.info.configure(state=tk.NORMAL)
         self.info.delete("1.0", tk.END)
         self.info.insert("1.0", text)
         self.info.configure(state=tk.DISABLED)
+        self.info.yview_moveto(top)
 
     def _build_inputs(self):
         for child in self.inputs_frame.winfo_children():

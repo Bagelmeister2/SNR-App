@@ -21,6 +21,7 @@ import linkcore as lc
 
 VIEWS = ("margin", "snr")
 BAND_ALPHA = 0.12
+SUMMARY_WIDTH = 40          # info-panel width in characters; summary lines fit in it
 BAND_COLORS = {"red": "#d62728", "amber": "#ff9f1c", "green": "#2ca02c"}
 
 
@@ -64,8 +65,11 @@ class DraggableReadout:
 
         x0 = float(np.clip(x0, self.x_arr[0], self.x_arr[-1]))
         y0 = float(np.interp(x0, self.x_arr, self.y_arr))
+        # clip_on=False: at the first/last sample the dot sits on the axes edge and
+        # would otherwise be cut in half
         (self.dot,) = ax.plot([x0], [y0], marker="o", markersize=7, color="C1",
-                              markeredgecolor="white", zorder=6, label="_readout")
+                              markeredgecolor="white", zorder=6, label="_readout",
+                              clip_on=False)
         self.label = ax.annotate(
             formatter(x0, y0), xy=(x0, y0), xytext=(9, 9), textcoords="offset points",
             fontsize=9, fontfamily="monospace", zorder=7,
@@ -229,7 +233,7 @@ def draw_link_plot(fig, b: lc.LinkBudget, *, view="margin", log_x=False, sweep=F
                                                lambda x: x / lc.KM_PER_NMI))
     ax2.set_xlabel("Distance (km)")
     # Legend below the axes so it never covers the curve, markers or readout
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=4, fontsize=8,
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=3, fontsize=8,
               frameon=False, columnspacing=1.2, handlelength=1.8)
 
     x0 = p.user_dist_nmi if marker_nmi is None else marker_nmi
@@ -281,7 +285,7 @@ def summary_text(b: lc.LinkBudget, marker_nmi: float) -> str:
                  f"  f            {p.freq_mhz:9.3f} MHz",
                  f"  G_t / G_r    {p.tx_gain_dbi:+.1f} / {p.rx_gain_dbi:+.1f} dBi",
                  f"  Cable loss   {p.cable_loss_total_db:9.1f} dB total",
-                 f"  S            {p.rx_sens_dbm:9.1f} dBm (datasheet)",
+                 f"  S (datasheet){p.rx_sens_dbm:9.1f} dBm",
                  f"  Design M     {b.design_margin_db:9.1f} dB (fixed)"]
     else:
         rows += ["LINK (Advanced mode)",
@@ -291,7 +295,9 @@ def summary_text(b: lc.LinkBudget, marker_nmi: float) -> str:
                  f"  Rx G / L     {p.rx_gain_dbi:+.1f} / {_neg(p.rx_loss_db):+.1f} dB",
                  f"  Misc/fade    {_neg(p.misc_loss_db):+9.1f} dB",
                  "NOISE",
-                 f"  B / NF / T_A {p.noise_bw_khz:g} kHz / {p.nf_db:.1f} dB / {p.t_ant_k:g} K",
+                 f"  B            {p.noise_bw_khz:9g} kHz",
+                 f"  NF           {p.nf_db:9.1f} dB",
+                 f"  T_A          {p.t_ant_k:9g} K",
                  f"  T_in         {b.t_in_k:9.0f} K",
                  f"  N = kT_inB   {b.n_dbm:9.1f} dBm",
                  f"  SNR_req      {p.snr_req_db:9.1f} dB",
@@ -299,13 +305,19 @@ def summary_text(b: lc.LinkBudget, marker_nmi: float) -> str:
                  f"  S entered    {p.rx_sens_dbm:9.1f} dBm",
                  f"  Design M     {b.design_margin_db:9.1f} dB"]
     lo, hi = b.sweep_nmi
-    rows += ["DISTANCES",
-             f"  Closes, M=0{b.closure_nmi:11.2f} nmi {b.closure_nmi * km:9.1f} km",
-             f"  {f'M = {b.design_margin_db:g} dB':<13}{b.dm_nmi:9.2f} nmi {b.dm_nmi * km:9.1f} km",
-             f"  {f'Ref. ±{lc.SWEEP_DB:g} dB':<13}{lo:9.2f} to {hi:.2f} nmi",
-             f"  User dist. {p.user_dist_nmi:11.2f} nmi  M = {float(b.margin_db(p.user_dist_nmi)):+.1f} dB"]
+
+    def dist_row(label, d):
+        return f"  {label:<13}{d:10.2f}{d * km:11.1f}"
+
+    rows += [f"DISTANCES{'nmi':>16}{'km':>11}",
+             dist_row("Closes, M=0", b.closure_nmi),
+             dist_row(f"M = {b.design_margin_db:g} dB", b.dm_nmi),
+             dist_row(f"Ref. +{lc.SWEEP_DB:g} dB", lo),
+             dist_row(f"Ref. −{lc.SWEEP_DB:g} dB", hi),
+             dist_row("User dist.", p.user_dist_nmi),
+             f"  {'M at user':<13}{float(b.margin_db(p.user_dist_nmi)):+10.1f} dB"]
     if b.closure_nmi > 100.0:
-        rows.append("  Free space only: no radio-horizon check")
+        rows.append("  Free space only: no horizon check")
     rows += ["", f"BUDGET AT MARKER {marker_nmi:.2f} nmi"]
     for name, val in b.line_items(marker_nmi):
         if name.startswith("="):

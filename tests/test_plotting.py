@@ -98,9 +98,26 @@ def test_marker_position_is_kept_on_redraw():
 def test_summary_and_hover_text():
     b = lc.budget(lc.LinkParams(), "advanced")
     txt = plotting.summary_text(b, 50.0)
-    assert "792.23 nmi" in txt and "-117.0 dBm" in txt and "+24.0" in txt
+    assert "792.23" in txt and "-117.0 dBm" in txt and "+24.0" in txt
     assert "-0.0" not in txt
     assert "SNR = 34.0 dB" in plotting.hover_text(b, 50.0)
     s = lc.budget(lc.LinkParams(), "simple")
-    assert "353.63 nmi" in plotting.summary_text(s, 50.0)
+    assert "353.63" in plotting.summary_text(s, 50.0)
     assert "SNR" not in plotting.hover_text(s, 50.0)
+
+
+def test_summary_lines_fit_panel_width():
+    # Worst-case widths: long numbers in every field
+    p = lc.LinkParams(tx_power_w=1000.0, freq_mhz=12345.678, user_dist_nmi=5000.0,
+                      rx_sens_dbm=-140.0, noise_bw_khz=20000.0, t_ant_k=15000.0)
+    for mode in lc.MODES:
+        b = lc.budget(p, mode)
+        width = max(len(line) for line in plotting.summary_text(b, 1234.5).splitlines())
+        assert width <= plotting.SUMMARY_WIDTH
+
+
+def test_readout_dot_is_not_clipped_at_plot_edge():
+    b = lc.budget(lc.LinkParams(), "simple")
+    st = plotting.draw_link_plot(_fig(), b, marker_nmi=0.0)
+    assert st.readout.x == pytest.approx(st.d_nmi[0])
+    assert st.readout.dot.get_clip_on() is False
