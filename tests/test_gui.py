@@ -63,18 +63,54 @@ def test_info_panel_scrolls_to_last_budget_line(app):
     assert app.info.dlineinfo("end-1c linestart") is not None  # ... and the last line is reachable
 
 
+def _input_frames(app):
+    return [c for c in _walk(app.inputs_frame) if c.winfo_class() == "TLabelframe"]
+
+
+def _assert_inputs_fit(app):
+    """Every input group is shown at its full requested width and inside the window."""
+    width = app.winfo_width()
+    frames = _input_frames(app)
+    assert frames
+    bad = []
+    for f in frames:
+        right = f.winfo_rootx() - app.winfo_rootx() + f.winfo_width()
+        if not f.winfo_ismapped() or f.winfo_width() < f.winfo_reqwidth() or right > width:
+            bad.append((f.cget("text"), f.winfo_ismapped(), f.winfo_width(), f.winfo_reqwidth(), right))
+    assert bad == [], f"at {width} px: (group, mapped, width, reqwidth, right edge) {bad}"
+
+
+@pytest.mark.parametrize("width", [1100, 800])
 @pytest.mark.parametrize("mode", ["simple", "advanced"])
-def test_every_input_frame_is_inside_the_window(app, mode):
+def test_every_input_group_fits_at_full_width(app, mode, width):
+    app.geometry(f"{width}x720")
     app.mode.set(mode)
     app.on_mode()
     app.update()
-    width = app.winfo_width()
-    frames = [c for c in _walk(app.inputs_frame) if c.winfo_class() == "TLabelframe"]
-    assert frames
-    for f in frames:
-        assert f.winfo_ismapped()
-        right = f.winfo_rootx() - app.winfo_rootx() + f.winfo_width()
-        assert right <= width, f.cget("text")
+    assert app.winfo_width() == width
+    _assert_inputs_fit(app)
+
+
+def test_inputs_reflow_when_the_window_is_resized(app):
+    app.mode.set("advanced")
+    app.on_mode()
+    app.update()
+    rows_wide = len({f.winfo_y() for f in _input_frames(app)})
+    app.geometry("800x720")
+    app.update()
+    _assert_inputs_fit(app)
+    assert len({f.winfo_y() for f in _input_frames(app)}) > rows_wide
+    app.geometry("1100x720")
+    app.update()
+    _assert_inputs_fit(app)
+    assert len({f.winfo_y() for f in _input_frames(app)}) == rows_wide
+
+
+def test_advanced_inputs_use_two_rows_at_default_width(app):
+    app.mode.set("advanced")
+    app.on_mode()
+    app.update()
+    assert len({f.winfo_y() for f in _input_frames(app)}) == 2
 
 
 def test_polarization_choice_changes_the_budget(app):

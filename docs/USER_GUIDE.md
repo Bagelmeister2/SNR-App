@@ -370,15 +370,19 @@ with unfinished text falls back to its default and does not block Plot.
 
 **Known layout limits** (observed while capturing these figures):
 
-- **Advanced mode needs a wider window.** At the default 1100 px width, the
-  *Requirement* group (Required SNR, Design margin) is pushed off the right edge
-  (Figure 14). On the Linux capture it needed about 1,360 px. Windows fonts are smaller,
-  so the threshold there may be lower; if you do not see the Requirement group, widen or
-  maximize the window.
+- **Input groups wrap to fit the window.** The input groups flow left to right and
+  start a new row whenever the next group would not fit at its full width, so no group
+  is squeezed or hidden. The rows are re-flowed whenever the window is resized. At the
+  default 1100 px width, Advanced mode uses two rows (Transmitter, Path, Receiver, Noise;
+  then Requirement, Polarization, Pointing; Figure 14) and Simple mode uses one. A
+  narrower window, larger fonts or display scaling above 100 % add rows, which leaves
+  less height for the plot; widen or maximize the window to get it back. (Before this
+  change the groups wrapped after a fixed four per row, and at 1100 px with the Linux
+  fonts the Noise group was squeezed by a few pixels, or hidden at 150 % scaling.)
 - If the readout sits at the very left edge of the x range, press on its value box or
   the right half of the dot to grab it.
 
-![Figure 14. Advanced mode at the default 1100 × 720 px: the Requirement group is cut off.](images/fig14_advanced_default_width.png)
+![Figure 14. Advanced mode at the default 1100 × 720 px: all seven input groups fit on two rows.](images/fig14_advanced_default_width.png)
 
 ---
 
