@@ -34,7 +34,9 @@ ADVANCED_GROUPS = [
     ("Polarization", ["pol_mode", "pol_angle_deg", "xpd_db"]),
     ("Pointing", ["tx_point_err_deg", "tx_bw3_deg", "rx_point_err_deg", "rx_bw3_deg"]),
 ]
-GROUPS_PER_ROW = 4   # input frames wrap onto a second row so all fit at 1100 px
+INPUT_PADX = 4         # px left and right of each input group
+INPUT_PADY = 2         # px between rows of input groups
+ENTRY_CHARS = 8        # number entry width; 8 keeps Advanced at two rows at 1100 px
 EXPORT_TYPES = [
     ("PNG image", "*.png"),
     ("JPEG image", "*.jpg *.jpeg"),
@@ -114,8 +116,13 @@ class App(tk.Tk):
             ttk.Radiobutton(self.view_frame, text=text, value=value, variable=self.view,
                             command=self._replot).pack(side=tk.LEFT, padx=3)
 
+        # Input groups are placed by _reflow, which wraps them onto as many rows as
+        # their requested widths need, and re-flows when the window is resized
         self.inputs_frame = ttk.Frame(self)
         self.inputs_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
+        self._input_boxes = []
+        self._flow_key = None
+        self.inputs_frame.bind("<Configure>", self._reflow)
 
         self.banner = ttk.Label(self, text="", foreground="#9a5b00")
         self.banner.pack(side=tk.TOP, fill=tk.X, padx=14)
@@ -181,13 +188,10 @@ class App(tk.Tk):
         else:
             self.view_frame.pack(side=tk.LEFT)
         groups = SIMPLE_GROUPS if simple else ADVANCED_GROUPS
-        row_frame = None
-        for i, (title, names) in enumerate(groups):
-            if i % GROUPS_PER_ROW == 0:
-                row_frame = ttk.Frame(self.inputs_frame)
-                row_frame.pack(side=tk.TOP, fill=tk.X, pady=(0, 2))
-            box = ttk.LabelFrame(row_frame, text=title)
-            box.pack(side=tk.LEFT, padx=4, anchor="n")
+        self._input_boxes = []
+        for title, names in groups:
+            box = ttk.LabelFrame(self.inputs_frame, text=title)
+            self._input_boxes.append(box)
             if title == "Pointing":
                 self._build_pointing_table(box)
                 continue
@@ -199,8 +203,36 @@ class App(tk.Tk):
                                           values=list(lc.CHOICE_FIELDS[name].values()), width=22)
                     widget.bind("<<ComboboxSelected>>", lambda _e: self._replot())
                 else:
-                    widget = ttk.Entry(box, textvariable=self.vars[name], width=10)
+                    widget = ttk.Entry(box, textvariable=self.vars[name], width=ENTRY_CHARS)
                 widget.grid(row=row, column=1, padx=(0, 6), pady=1, sticky="w")
+        self._flow_key = None
+        self.update_idletasks()   # compute the groups' requested sizes
+        self._reflow()
+
+    def _reflow(self, _event=None):
+        """Flow the input groups left to right, starting a new row whenever the next
+        group's requested width would not fit, so no group is ever squeezed or hidden.
+        Row count follows the window width, font size and display scaling."""
+        boxes = [b for b in self._input_boxes if b.winfo_exists()]
+        if not boxes:
+            return
+        avail = self.inputs_frame.winfo_width()
+        if avail <= 1:  # not mapped yet: estimate from the toplevel width
+            avail = max(self.winfo_width(), self.winfo_reqwidth()) - 20
+        sizes = [(b.winfo_reqwidth(), b.winfo_reqheight()) for b in boxes]
+        key = (avail, tuple(sizes))
+        if key == self._flow_key:
+            return  # nothing changed; also stops the height update re-triggering us
+        self._flow_key = key
+        x = y = row_h = 0
+        for box, (w, h) in zip(boxes, sizes):
+            if x > 0 and x + w + 2 * INPUT_PADX > avail:
+                x, y, row_h = 0, y + row_h + INPUT_PADY, 0
+            box.place(x=x + INPUT_PADX, y=y, width=w, height=h)
+            x += w + 2 * INPUT_PADX
+            row_h = max(row_h, h)
+        # place() does not propagate size, so set the frame height to the rows used
+        self.inputs_frame.configure(height=y + row_h)
 
     def _build_pointing_table(self, box):
         """Compact Tx/Rx x (error, beamwidth) table for the pointing loss inputs."""
@@ -208,9 +240,9 @@ class App(tk.Tk):
         ttk.Label(box, text="3 dB BW (deg)").grid(row=0, column=2, padx=(2, 6))
         for row, end in enumerate(("tx", "rx"), start=1):
             ttk.Label(box, text=end.capitalize()).grid(row=row, column=0, padx=(6, 4), sticky="w")
-            ttk.Entry(box, textvariable=self.vars[f"{end}_point_err_deg"], width=8).grid(
+            ttk.Entry(box, textvariable=self.vars[f"{end}_point_err_deg"], width=ENTRY_CHARS).grid(
                 row=row, column=1, padx=2, pady=1)
-            ttk.Entry(box, textvariable=self.vars[f"{end}_bw3_deg"], width=8).grid(
+            ttk.Entry(box, textvariable=self.vars[f"{end}_bw3_deg"], width=ENTRY_CHARS).grid(
                 row=row, column=2, padx=(2, 6), pady=1)
 
     def _sync_cable_loss(self, new_mode):
