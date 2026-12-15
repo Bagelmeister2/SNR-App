@@ -1,14 +1,17 @@
 # SNR-App User Guide
 
-*December 12, 2026*
+*December 15, 2026*
 
-**Applies to:** `Bagelmeister2/SNR-App`, branch `main`, commit `d9d50f0` (PR 5 merged).
-**Entry point:** `SNRvsDistance.py` (Tk window), with `linkcore.py` (equations) and `plotting.py` (plot).
+**Applies to:** `Bagelmeister2/SNR-App`, branch `main`, commit `122f9c6` (PR 9 merged; includes
+PR 6 exports, polarization and pointing loss, and the zoom toolbar).
+**Entry point:** `SNRvsDistance.py` (Tk window), with `linkcore.py` (equations), `plotting.py`
+(plot), `export.py` (CSV and interactive exports) and `open_plot.py` (reopens `.mplfig` files).
 
 > **About the screenshots.** All figures were captured from the real app window at its
-> default 1100 × 720 px size (Advanced mode at 1400 × 760 px, see §11), running on Linux.
-> On Windows the buttons, check boxes and the Save dialog use the native Windows look,
-> and fonts are smaller; the layout, values and behaviour are the same.
+> default 1100 × 720 px size, in both modes, running on Linux (Figure 16 uses an 800 px wide
+> window on purpose). On Windows the buttons, check boxes and the Export dialog use the
+> native Windows look, and fonts are smaller; the layout, values and behaviour are the same.
+> With smaller Windows fonts the input groups may fit on fewer rows (§11).
 
 ## Contents
 
@@ -21,10 +24,10 @@
 7. Reading the plot
 8. The draggable readout and hover line
 9. The Link budget panel
-10. Saving the plot
+10. Exporting the plot and data
 11. Messages, errors and known layout limits
 12. Reference values for the defaults
-13. Planned for a later version
+13. Not modeled
 
 ---
 
@@ -35,19 +38,23 @@ path loss (FSPL). Every quantity is in dB or dBm, so the budget is a sum of term
 
 | Quantity | Equation (dB form) |
 |---|---|
-| Received power | P_r(d) = P_t + G_t − L_t − L_misc − L_bf(f, d) + G_r − L_r |
+| Received power | P_r(d) = P_t + G_t − L_t − L_point,t − L_misc − L_bf(f, d) − L_pol − L_point,r + G_r − L_r |
+| Polarization loss | L_pol = −10 log₁₀(PLF), PLF = cos²ψ + sin²ψ · 10^(−XPD/10) for a linear–linear pair |
+| Pointing loss (each end) | L_point = 12 (θ / θ₃dB)² |
 | Free-space loss | L_bf = 32.45 + 20 log₁₀ f(MHz) + 20 log₁₀ d(km) |
 | Margin, Simple mode | M = P_r − S (S = datasheet sensitivity) |
 | Margin, Advanced mode | M = SNR − SNR_req = P_r − (N + SNR_req), with N = k·T_in·B |
 
-The full equation set, the noise-temperature chain and the references (ITU-R P.525,
-Friis 1944/1946, Pozar) are in the repository `README.md`, sections "Equations and
+L_pol and L_point apply in Advanced mode only. The full equation set, the
+noise-temperature chain and the references (ITU-R P.525, Friis 1944/1946, Pozar, Balanis
+§2.12.2 for polarization, ITU-R S.672 for pointing) are in the repository `README.md`, sections "Equations and
 sources" and "Inputs explained". This guide covers operation.
 
 **Assumptions built into every result** (from the README):
 
 - Free space, line of sight, far field, matched antennas. No ground reflection, terrain,
   atmospheric or rain loss. Lump those into *Misc/fade loss* (Advanced mode).
+  Polarization and pointing have their own inputs; do not count them in Misc/fade too.
 - **No radio-horizon check.** With a 4/3 effective Earth radius the horizon is about
   d ≈ 1.23 √h(ft) nmi per antenna. Two antennas at 414 ft each reach about 50 nmi. The
   panel prints "Free space only: no horizon check" whenever closure exceeds 100 nmi.
@@ -64,7 +71,7 @@ sources" and "Inputs explained". This guide covers operation.
 |---|---|---|
 | Python | 3.10 or later | CI tests 3.10 and 3.13. Keep "tcl/tk and IDLE" checked in the python.org installer; it provides `tkinter`. |
 | numpy | ≥ 1.21 | from `requirements.txt` |
-| matplotlib | ≥ 3.6 | from `requirements.txt` |
+| matplotlib | ≥ 3.7 | from `requirements.txt` |
 
 **Steps** (Command Prompt or PowerShell):
 
@@ -101,7 +108,8 @@ sources" and "Inputs explained". This guide covers operation.
 
    Double-clicking `SNRvsDistance.py` also works if `.py` files open with Python.
 
-6. Optional: run the test suite (49 tests, no display needed):
+6. Optional: run the test suite (95 tests; the 8 live-window tests in `tests/test_gui.py`
+   need a display and are skipped without one):
 
    ```
    py -m pip install pytest
@@ -123,16 +131,17 @@ The window opens in **Simple** mode with the default inputs filled in and an emp
 |---|---|---|
 | 1 | **Mode: Simple / Advanced** | Switches the input set and the margin definition (§6). Values are kept across modes. Switching replots automatically. |
 | 2 | **Plot** | Reads every field, validates it and redraws. Resets the readout to the user distance. **Enter** does the same. |
-| 3 | **Save Image** | Saves the current plot, with the panel text beside it (§10). |
+| 3 | **Export…** | Saves the current plot as an image (PNG, JPEG, PDF, SVG), the data as CSV, or an interactive plot (HTML or `.mplfig`). See §10. |
 | 4 | **Hide info ▸ / Show info ◂** | Collapses or restores the Link budget panel; the plot widens to fill the space (Figure 9). |
 | 5 | **Quit** | Closes the app. Nothing is saved automatically. |
 | 6 | **Plot: Log distance, ±3 dB sweep** | Display options; each one redraws immediately and keeps the readout where it was (§7). In Advanced mode a **Y axis** selector joins this row. |
-| 7 | **Input groups** | Transmitter, Path, Receiver (plus Noise and Requirement in Advanced mode). See §5. |
-| 8 | **Mode banner** | Simple mode only: states what Simple mode leaves out (noise model; any non-zero misc/fade loss). |
+| 7 | **Input groups** | Transmitter, Path, Receiver (plus Noise, Requirement, Polarization and Pointing in Advanced mode). The groups wrap onto as many rows as the window width needs (§11). See §5. |
+| 8 | **Mode banner** | Simple mode only: states what Simple mode leaves out (noise model; any non-zero misc, polarization and pointing loss, as one total). |
 | 9 | **Plot** | Margin (or SNR) against distance, nmi on the bottom axis and km on the top axis, with red/amber/green margin bands (§7). |
 | 10 | **Readout** | Orange dot and value box. Drag it along the curve (§8). |
 | 11 | **Link budget panel** | Inputs, noise terms, key distances and the line-item budget at the readout (§9). Scrolls. |
 | 12 | **Status line** | Live hover readout under the mouse: distance, P_r, M (and SNR in Advanced mode). |
+| 13 | **Plot toolbar** | Standard matplotlib toolbar: Home, Back, Forward, Pan, Zoom, Subplot settings, Save. See §7, "Zoom and pan". |
 
 The window can be resized or maximized; the plot takes all extra space.
 
@@ -146,7 +155,7 @@ The window can be resized or maximized; the plot takes all extra space.
 4. Drag the orange readout to any distance to see the budget there.
 5. For a noise-based analysis, switch to **Advanced**, fill in the Noise and Requirement
    groups, and press **Plot**.
-6. **Save Image** to export the plot with its budget.
+6. **Export…** to save the plot with its budget, the data as CSV, or an interactive plot.
 
 After editing a field, press **Plot** or **Enter**; edits alone do not redraw. Mode,
 y-axis, log and sweep changes redraw by themselves.
@@ -170,7 +179,7 @@ exponent forms are accepted (`0.5`, `1e-3`). Defaults are the values shown at la
 | Receiver | Rx antenna gain | G_r | dBi | 10 | Gain toward the transmitter. |
 | Receiver | Rx sensitivity (datasheet) | S | dBm | −100 | Minimum usable input power from the radio's datasheet, at the data rate and bandwidth you will use. This is the margin reference: M = P_r − S. |
 
-### 5.2 Advanced mode (14 inputs)
+### 5.2 Advanced mode (21 inputs)
 
 Advanced mode shows all of the Simple inputs except *Cable loss, total*, which it splits
 into Tx and Rx parts, and adds the following.
@@ -178,7 +187,7 @@ into Tx and Rx parts, and adds the following.
 | Group | Field | Symbol | Units | Default | Meaning |
 |---|---|---|---|---|---|
 | Transmitter | Tx cable loss | L_t | dB | 1 | Loss between Tx and its antenna. Lowers EIRP only. |
-| Path | Misc/fade loss | L_misc | dB | 0 | Everything free space omits: fading allowance, polarization, rain, foliage. dB for dB. |
+| Path | Misc/fade loss | L_misc | dB | 0 | Everything free space omits that has no input of its own: fading allowance, rain, foliage. dB for dB. |
 | Receiver | Rx cable loss | L_r | dB | 1 | Loss between Rx antenna and receiver. Lowers the signal and also enters the noise temperature. Must be ≥ 0. |
 | Receiver | Rx min sensitivity | S | dBm | −100 | Kept for comparison only: drawn as the grey dotted "Pr − S" curve. Does not enter the noise model. |
 | Noise | Noise bandwidth | B | kHz | 125 | Receiver equivalent noise bandwidth (not the 3 dB or occupied bandwidth). Must be > 0. |
@@ -186,6 +195,18 @@ into Tx and Rx parts, and adds the following.
 | Noise | Antenna noise temp | T_A | K | 290 | Noise the antenna collects. 290 K = antenna sees the warm Earth. Must be ≥ 0. |
 | Requirement | Required SNR | SNR_req | dB | 10 | SNR the demodulator needs at your error rate (can be negative for spread-spectrum, e.g. LoRa). |
 | Requirement | Design margin | — | dB | 20 | Margin you want above SNR_req; sets the amber/green boundary. Simple mode fixes it at 20 dB. |
+| Polarization | Polarization pair | — | choice | Linear–linear (angle ψ) | Antenna polarizations at the two ends: *Linear–linear (angle ψ)*, *Linear–circular* (3.01 dB), *Circular, same hand* (0 dB), *Circular, opposite hand* (XPD dB). Choosing a pair replots at once. |
+| Polarization | Pol. angle ψ | ψ | deg | 0 | Angle between the two linear polarizations. Used only for the linear–linear pair. 0° → 0 dB, 45° → 2.97 dB, 90° → XPD (with XPD = 20 dB). |
+| Polarization | Cross-pol discrim. XPD | XPD | dB | 20 | Antenna cross-polar response below co-polar. Caps the loss for crossed polarizations; an ideal antenna would give an infinite null. Must be ≥ 0. |
+| Pointing | Tx / Rx Error | θ | deg | 0 | Pointing error of each antenna off boresight. L_point = 12 (θ/θ₃dB)²: half the beamwidth costs 3 dB. Must be ≥ 0. |
+| Pointing | Tx / Rx 3 dB BW | θ₃dB | deg | 60 | Half-power beamwidth of each antenna. Must be > 0. The model holds for θ ≤ 1.29 θ₃dB; beyond that the panel shows a "!" note. |
+
+The Pointing group is a small table: one row each for Tx and Rx, with the error and the
+beamwidth side by side. Polarization and pointing losses are the same at every distance, so
+they shift the whole curve down and scale every distance by 10^(−L/20). Example with the
+Advanced defaults plus ψ = 45° and a 15° Tx pointing error: L_pol = 2.97 dB,
+L_point,t = 12 (15/60)² = 0.75 dB, so M at 50 nmi drops from +24.0 dB to +20.3 dB and
+closure moves from 792.2 to 516.4 nmi.
 
 ### 5.3 Converting imperial cable data
 
@@ -205,17 +226,20 @@ Distance is entered in nautical miles. 1 nmi = 1.852 km (exact) = 6,076.1 ft
 
 | | Simple | Advanced |
 |---|---|---|
-| Inputs | 7 | 14 |
+| Inputs | 7 | 21 |
 | Margin plotted | M = P_r − S (datasheet S) | M = SNR − SNR_req, or SNR itself |
 | Noise model | Not used | N = k·T_in·B, with T_in from T_A, L_r and NF |
 | Cable loss | One total | Tx and Rx separate |
-| Misc/fade loss | Not applied (banner says so if non-zero) | Applied |
+| Misc/fade, polarization, pointing loss | Not applied (the banner gives their total if non-zero) | Applied |
 | Design margin | Fixed 20 dB | Input |
 | Extra curve | — | Grey dotted Pr − S using the entered S |
 
-![Figure 3. Advanced mode, margin view, window widened to 1400 px. (1) Y-axis selector, (2) Noise group, (3) Requirement group, (4) grey dotted Pr − S comparison curve, (5) margin curve from the noise model.](images/fig03_advanced_annotated.png)
+![Figure 3. Advanced mode, margin view, at the default 1100 × 720 px. The seven input groups take two rows. (1) Y-axis selector, (2) Noise group, (3) Requirement group, (4) Polarization group, (5) Pointing group, (6) grey dotted Pr − S comparison curve, (7) margin curve from the noise model.](images/fig03_advanced_annotated.png)
 
 **Values carry across.** Both modes share one set of values; hiding a field never resets it.
+If you set polarization or pointing loss in Advanced mode and switch to Simple, the banner
+reads, for example, "Simple mode: 2.97 dB of Advanced losses (misc, polarization, pointing)
+not applied; noise model not used …".
 
 **Cable loss mapping.** Going Simple → Advanced, the total is split so the Rx share is
 kept (it is the share that adds noise) and the rest goes to Tx. If the new total is
@@ -268,6 +292,13 @@ panel lists the swept closure distances ("Ref. +3 dB", "Ref. −3 dB").
 
 **Legend** sits below the plot so it never covers the curve.
 
+**Zoom and pan.** The toolbar under the plot (item 13 in Figure 2) is matplotlib's standard
+one. Click the magnifier, then drag a rectangle to zoom; click the four-way arrow to pan by
+dragging. **Home** returns to the full view, **Back** and **Forward** step through the views.
+While zoom or pan is selected, clicks go to the toolbar and the readout cannot be dragged;
+click the same tool again to turn it off. **Plot**, and every option change that redraws, resets the zoom history. The
+toolbar's own save icon saves the plot only, without the budget box; use **Export…** for that.
+
 ---
 
 ## 8. The draggable readout and hover line
@@ -280,7 +311,7 @@ the box flips to the other side of the dot to stay inside the plot.
 
 While you drag, the panel's "BUDGET AT MARKER" section updates live.
 
-![Figure 7. Readout dragged from 50 nmi to 24.99 nmi: M = +23.0 dB; the panel budget follows (L_bf = 125.0 dB).](images/fig07_readout_dragged.png)
+![Figure 7. Simple mode, readout dragged from 50 nmi to 25.03 nmi: M = +23.0 dB; the panel budget follows (L_bf = 125.0 dB). The toolbar shows the cursor position at the right.](images/fig07_readout_dragged.png)
 
 **What keeps or resets the readout position**
 
@@ -297,14 +328,18 @@ move the readout.
 
 ## 9. The Link budget panel
 
-The panel is a scrollable text box with four sections.
+The panel is a scrollable text box with three sections in Simple mode and five in Advanced mode.
 
 | Section | Simple mode | Advanced mode |
 |---|---|---|
 | LINK | P_t (dBm and W), f, G_t / G_r, total cable loss, S, design M (fixed) | EIRP, f, Tx G / L, Rx G / L, misc/fade |
+| ANTENNA LOSSES | — | Polarization pair, L_pol, L_point,t, L_point,r |
 | NOISE | — | B, NF, T_A, T_in, N = kT_inB, SNR_req, S = N + SNR_req, S entered, design M |
 | DISTANCES | Closure (M = 0), M = design margin, Ref. ±3 dB, user distance, M at user, in nmi and km | same |
-| BUDGET AT MARKER | Line items from P_t to Margin at the readout distance | same, plus − N, = SNR, − SNR_req |
+| BUDGET AT MARKER | Line items from P_t to Margin at the readout distance | same, with − L_t, − L_point,t, − L_misc, − L_pol, − L_point,r, − L_r, and − N, = SNR, − SNR_req |
+
+A line starting with "!" under DISTANCES is a warning, for example that a pointing error is
+larger than 1.29 × the beamwidth, outside the main-lobe model.
 
 In Advanced mode the panel is longer than the window at default size; scroll it with the
 scroll bar or mouse wheel to reach the SNR and Margin lines (Figure 8). The scroll position
@@ -319,28 +354,71 @@ is kept while you drag the readout.
 
 ---
 
-## 10. Saving the plot
+## 10. Exporting the plot and data
 
-**Save Image** opens a Save dialog (the native Windows Save As dialog on Windows; Tk's own
-dialog on Linux, shown in Figure 10). The default name is `snr_plot.png`.
+**Export…** opens a Save dialog (the native Windows Save As dialog on Windows; Tk's own
+dialog on Linux, shown in Figure 10). The default name is `snr_plot.png`. Pick the format in
+**Files of type** (Figure 11) or just type the extension; the extension decides the format.
+Export needs a plot: before the first **Plot** it shows "Plot first, then export."
 
-| Format | Extension | Type |
+![Figure 10. Export dialog (Linux look), Simple mode with User distance = 400 nmi.](images/fig10_export_dialog.png)
+
+![Figure 11. The seven export formats in Files of type.](images/fig11_export_types.png)
+
+| Format | Extension | What you get |
 |---|---|---|
-| PNG | .png | Raster, 300 dpi |
-| JPEG | .jpg, .jpeg | Raster, 300 dpi |
-| PDF | .pdf | Vector |
-| SVG | .svg | Vector |
+| PNG | .png | Raster, 300 dpi, plot plus budget box |
+| JPEG | .jpg, .jpeg | Raster, 300 dpi, plot plus budget box |
+| PDF | .pdf | Vector, plot plus budget box |
+| SVG | .svg | Vector, plot plus budget box |
+| CSV data | .csv | Inputs, results, budget at the readout and the plotted curve, as text |
+| Interactive plot, browser | .html | One self-contained web page with a live plot |
+| Interactive plot, matplotlib | .mplfig | The matplotlib figure, reopened with `open_plot.py` |
 
-The saved figure is the current plot, including the readout at its current position, with
-the panel text placed in a box to its right, so the file is self-contained. The image is
-cropped tight to its contents; the default plot saved as PNG measured about
-2,860 × 1,400 px. The on-screen panel is not changed. A confirmation box shows the saved path.
+A confirmation box names the format and the saved path (Figure 12). If the file cannot be
+written (path, permissions, file open in another program), an *Export failed* box gives
+the reason.
 
-![Figure 10. Save dialog (Linux look).](images/fig10_save_dialog.png)
+![Figure 12. Confirmation after exporting a PNG.](images/fig12_exported_message.png)
 
-![Figure 11. Confirmation after saving.](images/fig11_saved_message.png)
+**Images (PNG, JPEG, PDF, SVG).** The saved figure is the current plot, including the
+readout at its current position and any toolbar zoom, with the panel text placed in a box
+to its right, so the file is self-contained. The image is cropped tight to its contents;
+the 400 nmi Simple-mode plot saved as PNG measured 2,624 × 1,325 px. The on-screen panel is
+not changed.
 
-![Figure 12. The saved PNG for the 400 nmi Simple-mode case (scaled down).](images/fig12_saved_image.png)
+![Figure 13. The exported PNG for the 400 nmi Simple-mode case (scaled down).](images/fig13_saved_image.png)
+
+**CSV data.** One file with four sections separated by blank rows: the inputs of the current
+mode; the results (P_t, EIRP, and in Advanced mode L_pol, L_point,t, L_point,r, T_in and N;
+the margin reference, design margin, closure and design-margin distances in nmi and km, and
+any "!" notes); the line-item budget at the readout; and the plotted curve, one row per
+distance. The curve columns are `distance_nmi, distance_km, L_bf_dB, Pr_dBm, margin_dB`, plus
+`SNR_dB, Pr_minus_entered_S_dB` in Advanced mode. The file is UTF-8 with a byte-order mark,
+so Excel shows ψ and − correctly; in MATLAB read it with `readcell`.
+
+**Interactive plot, browser (.html).** A single page that needs no internet or extra
+software, so it can be emailed and opened in any browser (Figure 14). It keeps the mode,
+y-axis view, log scale, sweep and readout position you exported with. On the page:
+
+- hover over the plot for d, P_r, M (and SNR) under the cursor;
+- click or drag on the plot to move the orange marker along the curve; the *Link budget*
+  box shows the line-item budget at the marker;
+- mouse wheel zooms the distance axis, Shift-drag pans, double-click resets.
+
+![Figure 14. HTML export of the Advanced defaults in a browser, with the hover readout at 24.46 nmi and the marker at 50 nmi.](images/fig14_html_export.png)
+
+**Interactive plot, matplotlib (.mplfig).** Saves the matplotlib figure itself, like a
+MATLAB `.fig` file. Reopen it from the SNR-App folder with
+
+```
+py open_plot.py snr_plot.mplfig
+```
+
+This opens a matplotlib window with the zoom, pan and save toolbar and the draggable
+readout. The window shows the plot only, not the budget panel. `.mplfig` files are Python
+pickles, which can run code when opened: only open files that you or a trusted colleague
+made, and open them with the same matplotlib version that wrote them.
 
 ---
 
@@ -349,7 +427,7 @@ cropped tight to its contents; the default plot saved as PNG measured about
 **Input errors.** Plot checks every visible field. A bad value opens an *Input error*
 box naming the field; nothing is redrawn until it is fixed.
 
-![Figure 13. Typing "9l5" in Frequency.](images/fig13_input_error.png)
+![Figure 15. Typing "9l5" in Frequency.](images/fig15_input_error.png)
 
 | Message | Cause |
 |---|---|
@@ -363,7 +441,11 @@ box naming the field; nothing is redrawn until it is fixed.
 | Antenna noise temperature must be >= 0 K. | T_A < 0 (Advanced) |
 | Rx cable loss must be >= 0 dB … | L_r < 0 (Advanced) |
 | Total noise temperature is 0 K … | T_A = 0 K, NF = 0 dB and L_r = 0 dB together |
-| Save failed | The file could not be written (path, permissions, file open elsewhere) |
+| Cross-pol discrimination must be >= 0 dB. | XPD < 0 (Advanced) |
+| Tx (or Rx) 3 dB beamwidth must be > 0 deg. | θ₃dB ≤ 0 (Advanced) |
+| Tx (or Rx) pointing error must be >= 0 deg. | θ < 0 (Advanced) |
+| Plot first, then export. | Export… pressed before the first plot |
+| Export failed | The file could not be written (path, permissions, file open elsewhere) |
 
 In Simple mode only the seven visible fields must be valid; a hidden Advanced field
 with unfinished text falls back to its default and does not block Plot.
@@ -374,22 +456,24 @@ with unfinished text falls back to its default and does not block Plot.
   start a new row whenever the next group would not fit at its full width, so no group
   is squeezed or hidden. The rows are re-flowed whenever the window is resized. At the
   default 1100 px width, Advanced mode uses two rows (Transmitter, Path, Receiver, Noise;
-  then Requirement, Polarization, Pointing; Figure 14) and Simple mode uses one. A
+  then Requirement, Polarization, Pointing; Figure 3) and Simple mode uses one. A
   narrower window, larger fonts or display scaling above 100 % add rows, which leaves
-  less height for the plot; widen or maximize the window to get it back. (Before this
+  less height for the plot (Figure 16: three rows at 800 px); widen or maximize the
+  window to get it back. (Before this
   change the groups wrapped after a fixed four per row, and at 1100 px with the Linux
   fonts the Noise group was squeezed by a few pixels, or hidden at 150 % scaling.)
 - If the readout sits at the very left edge of the x range, press on its value box or
   the right half of the dot to grab it.
 
-![Figure 14. Advanced mode at the default 1100 × 720 px: all seven input groups fit on two rows.](images/fig14_advanced_default_width.png)
+![Figure 16. Advanced mode in an 800 px wide window: the input groups re-flow onto three rows and the plot gets shorter.](images/fig16_advanced_narrow.png)
 
 ---
 
 ## 12. Reference values for the defaults
 
 Read from the app at user distance 50 nmi (92.6 km), f = 915 MHz. Use these to confirm
-a fresh install gives the same answers.
+a fresh install gives the same answers. The polarization and pointing defaults give 0 dB
+loss, so they do not change these values; §5.2 has a worked case with both non-zero.
 
 | Quantity | Simple | Advanced |
 |---|---|---|
@@ -408,9 +492,13 @@ closure distances far exceed the radio horizon of antennas near the ground (§1)
 
 ---
 
-## 13. Planned for a later version
+## 13. Not modeled
 
-The following are in an open pull request (PR 6) and are **not** in `main` yet, so they
-are not described above: CSV export of the curve, interactive `.mplfig` and HTML exports,
-and polarization and pointing-loss inputs in Advanced mode. This guide will need a short
-update when that PR is merged.
+The app does not yet model the following. Account for them by hand, or in *Misc/fade loss*
+where a fixed dB value is good enough:
+
+- radio horizon and terrain (§1 gives the horizon estimate);
+- ground reflection (two-ray) and multipath, other than as a fixed fade allowance;
+- atmospheric gas and rain attenuation;
+- modulation, data rate and bit error rate (enter the result as *Required SNR*);
+- saving and loading input sets (the CSV export records the inputs, but cannot be read back).
