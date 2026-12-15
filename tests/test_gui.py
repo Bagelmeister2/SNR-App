@@ -132,3 +132,20 @@ def test_export_writes_each_format(app, tmp_path, monkeypatch, ext):
                         lambda *a: pytest.fail(f"export error: {a}"))
     app.on_save()
     assert path.stat().st_size > 0 and shown
+
+
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+def test_info_panel_keeps_its_width_after_hide_and_show(app, mode):
+    app.mode.set(mode)
+    app.on_mode()
+    app.on_plot()
+    app.update()
+    width = app.panel.winfo_width()
+    app.toggle_panel()
+    app.update()
+    assert not app.panel.winfo_ismapped()
+    app.toggle_panel()
+    app.update()
+    assert app.panel.winfo_ismapped()
+    assert app.panel.winfo_width() == width
+    assert app.panel.winfo_width() >= app.panel.winfo_reqwidth()
