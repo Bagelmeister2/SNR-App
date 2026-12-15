@@ -357,8 +357,10 @@ is kept while you drag the readout.
 ## 10. Exporting the plot and data
 
 **Export…** opens a Save dialog (the native Windows Save As dialog on Windows; Tk's own
-dialog on Linux, shown in Figure 10). The default name is `snr_plot.png`. Pick the format in
-**Files of type** (Figure 11) or just type the extension; the extension decides the format.
+dialog on Linux, shown in Figure 10). The default name is `snr_plot.png`. **The extension
+in the file name decides the format.** Choosing a type in **Files of type** (Figure 11) only
+filters the file list; it does not change the prefilled `.png`, so change the extension
+yourself, for example to `snr_plot.csv` or `snr_plot.html`.
 Export needs a plot: before the first **Plot** it shows "Plot first, then export."
 
 ![Figure 10. Export dialog (Linux look), Simple mode with User distance = 400 nmi.](images/fig10_export_dialog.png)
