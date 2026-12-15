@@ -152,6 +152,7 @@ class App(tk.Tk):
         # every draw, so nothing is clipped when the window is resized
         self.fig = plt.Figure(figsize=(9, 4.8), dpi=100, layout="constrained")
         plot_frame = ttk.Frame(body)
+        self.plot_frame = plot_frame
         plot_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.canvas = FigureCanvasTkAgg(self.fig, master=plot_frame)
         # Standard matplotlib zoom/pan toolbar; the readout ignores clicks while
@@ -167,7 +168,9 @@ class App(tk.Tk):
             self.panel.pack_forget()
             self.panel_btn.configure(text="Show info ◂")
         else:
-            self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
+            # Re-pack ahead of the plot frame, as at startup: pack gives space in
+            # packing order, so packed last the panel would get only the leftover width
+            self.panel.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0), before=self.plot_frame)
             self.panel_btn.configure(text="Hide info ▸")
         self.panel_open = not self.panel_open
 
